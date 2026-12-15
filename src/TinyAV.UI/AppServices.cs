@@ -16,6 +16,7 @@ public sealed class AppSettings
     public bool BehaviorMonitor { get; set; }
     public bool CanaryGuard { get; set; }
     public bool StartWithWindows { get; set; }
+    public bool AutoUpdateDb { get; set; } = true;
 }
 
 /// <summary>Portable: mọi dữ liệu (db/, Quarantine/, whitelist.json, settings.json) nằm cạnh exe.</summary>
@@ -30,7 +31,7 @@ public sealed class AppServices
 
     public AppServices(string? baseDir = null)
     {
-        BaseDir = string.IsNullOrWhiteSpace(baseDir) ? AppDomain.CurrentDomain.BaseDirectory : Path.GetFullPath(baseDir);
+        BaseDir = TinyAV.Core.AppPaths.ResolveDataDir(baseDir);
         Directory.CreateDirectory(DbDir);
         Whitelist = new WhitelistManager(Path.Combine(BaseDir, "whitelist.json"));
         Quarantine = new QuarantineManager(Path.Combine(BaseDir, "Quarantine"), Whitelist);
@@ -68,6 +69,12 @@ public sealed class AppServices
         var stamp = File.GetLastWriteTimeUtc(RulesPath);
         if (_yara == null || stamp != _yaraStamp) { _yara = YaraScanner.TryLoad(RulesPath, Whitelist); _yaraStamp = stamp; }
         return _yara;
+    }
+
+    public bool IsDbStale(TimeSpan maxAge)
+    {
+        var sq = Path.Combine(DbDir, "threat_hashes.sqlite");
+        return !File.Exists(sq) || (DateTime.UtcNow - File.GetLastWriteTimeUtc(sq)) > maxAge;
     }
 
     public string DbVersionText()

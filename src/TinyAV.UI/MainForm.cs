@@ -29,6 +29,7 @@ public sealed class MainForm : Form
     private TimeSpan _lastElapsed;
     private string _lastScanTitle = "Quick Scan";
     private readonly System.Windows.Forms.Timer _tick = new() { Interval = 300 };
+    private readonly System.Windows.Forms.Timer _dbAutoTimer = new() { Interval = 3600_000 };
     private string _currentModule = "";
 
     // Quarantine page
@@ -93,13 +94,17 @@ public sealed class MainForm : Form
         _tray.DoubleClick += (_, _) => { Show(); WindowState = FormWindowState.Normal; ShowInTaskbar = true; Activate(); };
 
         ShowPage(0);
-        Load += (_, _) =>
+        Load += async (_, _) =>
         {
             if (_app.Settings.WatcherEnabled) _watchChk.Checked = true;
             if (_app.Settings.BehaviorMonitor) _behavior.Start();
             if (_app.Settings.CanaryGuard) _canary.Start();
             if (_app.Settings.StartWithWindows) ShellIntegration.SetStartup(Application.ExecutablePath, true); // tự khôi phục/cập nhật đường dẫn nếu di chuyển thư mục portable
             UpdateGuardBadge();
+            _dbAutoTimer.Tick += async (_, _) => await AutoUpdateDbIfDueAsync();
+            _dbAutoTimer.Start();
+            await Task.Delay(5000);
+            await AutoUpdateDbIfDueAsync();
         };
         if (startInTray)
         {
@@ -469,6 +474,8 @@ public sealed class MainForm : Form
         _urlBox = new TextBox { Width = 520, Text = _app.Settings.UpdateUrl };
         _shaBox = new TextBox { Width = 520, Text = _app.Settings.UpdateSha256 };
         var upd = UiKit.Btn("Update DB", async (_, _) => await UpdateDb(), true, 130);
+        var autoUpdChk = new CheckBox { Text = "Tự động cập nhật DB mỗi 24 giờ (lưu tại thư mục ẩn Windows)", AutoSize = true, Checked = _app.Settings.AutoUpdateDb, Margin = new Padding(0, 6, 0, 0) };
+        autoUpdChk.CheckedChanged += (_, _) => { _app.Settings.AutoUpdateDb = autoUpdChk.Checked; _app.SaveSettings(); };
         _watchChk = new CheckBox { Text = "Bật User-mode Watcher (giám sát Downloads/Desktop/Temp/AppData + USB mới cắm)", AutoSize = true, Margin = new Padding(0, 14, 0, 0) };
         _watchChk.CheckedChanged += (_, _) => ToggleWatcher();
         var note = new Label { AutoSize = true, ForeColor = Color.DimGray, Text = "Mặc định TẮT để không tốn RAM. Gói DB: file .zip do tinyav-cli db-build --zip tạo ra (kèm SHA-256 để xác minh)." };
@@ -510,7 +517,7 @@ public sealed class MainForm : Form
             Sec("1. Cơ sở dữ liệu"), _dbLabel,
             new Label { Text = "URL gói DB (.zip):", AutoSize = true, Margin = new Padding(0, 6, 0, 2) }, _urlBox,
             new Label { Text = "SHA-256 gói DB (tùy chọn, khuyến nghị):", AutoSize = true, Margin = new Padding(0, 6, 0, 2) }, _shaBox,
-            new Panel { Height = 6, Width = 10 }, upd,
+            new Panel { Height = 6, Width = 10 }, upd, autoUpdChk,
             Sec("2. Bảo vệ thời gian thực & Hành vi"), _watchChk, note, amsiChk, behChk, canChk,
             Sec("3. Mạng C2 & Tích hợp hệ thống"), netRow, svcRow, shellChk, startupChk,
             Sec("4. Tra hash trên đám mây (chỉ gửi SHA-256)"), cloudRow, cloudChk });
@@ -572,6 +579,22 @@ public sealed class MainForm : Form
             MessageBox.Show(this, $"Đã tải {ips:N0} IP C2, {doms:N0} domain độc hại.\n{msg}", "Network Guard", MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Network Guard lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+    }
+
+    private async Task AutoUpdateDbIfDueAsync()
+    {
+        if (!_app.Settings.AutoUpdateDb || _running != null || !_app.IsDbStale(TimeSpan.FromHours(24))) return;
+        if (!Uri.TryCreate(_app.Settings.UpdateUrl, UriKind.Absolute, out var u) || (u.Scheme != "https" && u.Scheme != "http")) return;
+        bool wasWatching = _watcher.Running;
+        if (wasWatching) _watcher.Stop();
+        try
+        {
+            await DbUpdater.UpdateAsync(_app.Settings.UpdateUrl, _app.Settings.UpdateSha256, _app.DbDir);
+            TinyAV.Core.AppLog.Info("UI: tự động cập nhật DB thành công.");
+            _dbLabel.Text = _app.DbVersionText();
+        }
+        catch (Exception ex) { TinyAV.Core.AppLog.Warn("UI AutoUpdateDB: " + ex.Message); }
+        finally { if (wasWatching && _watchChk.Checked) _watcher.Start(); }
     }
 
     private async Task UpdateDb()

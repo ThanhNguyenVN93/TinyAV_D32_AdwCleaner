@@ -6,7 +6,8 @@ using TinyAV.Core.Scanners;
 
 // Portable: mọi dữ liệu nằm cạnh exe (db/, Quarantine/, whitelist.json)
 Console.OutputEncoding = System.Text.Encoding.UTF8;
-var baseDir = AppContext.BaseDirectory;
+var exeDir = AppContext.BaseDirectory;
+var baseDir = TinyAV.Core.AppPaths.ResolveDataDir(null, exeDir);
 var dbDir = Path.Combine(baseDir, "db");
 var wl = new WhitelistManager(Path.Combine(baseDir, "whitelist.json"));
 var qm = new QuarantineManager(Path.Combine(baseDir, "Quarantine"), wl);
@@ -216,7 +217,7 @@ switch (pos[0])
     }
     case "service" when pos.Length >= 2:
     {
-        var svcExe = Path.Combine(baseDir, "tinyav-svc.exe");
+        var svcExe = Path.Combine(exeDir, "tinyav-svc.exe");
         string scArgs = pos[1] switch
         {
             "install" => $"create TinyAVService binPath= \"{svcExe}\" start= auto DisplayName= \"TinyAV Protection Service\"",

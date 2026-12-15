@@ -819,4 +819,18 @@ public class FallbackAndRemediationTests
         Assert.Null(BootSectorScanner.ReadSector(@"\\.\NonExistentDrive_999"));
         Assert.Empty(BootSectorScanner.Scan(null));
     }
+
+    [Fact]
+    public void AppPaths_ResolvesHiddenWindowsFolder_And_ExplicitBaseDir()
+    {
+        var custom = Path.Combine(Path.GetTempPath(), "tav_ap_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Assert.Equal(custom, TinyAV.Core.AppPaths.ResolveDataDir(custom));
+            var sysDir = TinyAV.Core.AppPaths.ResolveDataDir();
+            Assert.True(Directory.Exists(sysDir));
+            Assert.True(File.GetAttributes(sysDir).HasFlag(FileAttributes.Hidden));
+        }
+        finally { try { if (Directory.Exists(custom)) Directory.Delete(custom, true); } catch { } }
+    }
 }

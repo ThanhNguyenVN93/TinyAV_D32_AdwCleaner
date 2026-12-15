@@ -31,7 +31,7 @@ internal static class Program
 public sealed class TinyAvBackgroundService : ServiceBase
 {
     private const string DefaultDbUrl = "https://github.com/ThanhNguyenVN93/TinyAV_D32_AdwCleaner/releases/download/db-latest/tinyav-db.zip";
-    private readonly string _baseDir = AppDomain.CurrentDomain.BaseDirectory;
+    private readonly string _baseDir = AppPaths.ResolveDataDir();
     private WhitelistManager? _wl;
     private EtwBehaviorMonitor? _etw;
     private CanaryGuard? _canary;
@@ -119,6 +119,9 @@ public sealed class TinyAvBackgroundService : ServiceBase
                         if (!string.IsNullOrEmpty(e.Name))
                             e.ExtractToFile(Path.Combine(stage, Path.GetFileName(e.FullName)), true);
                 Directory.CreateDirectory(dbDir);
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
                 foreach (var f in Directory.GetFiles(stage))
                 {
                     var dest = Path.Combine(dbDir, Path.GetFileName(f));
