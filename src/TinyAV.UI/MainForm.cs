@@ -54,6 +54,14 @@ public sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen; Font = new Font("Segoe UI", 9.5f); BackColor = UiKit.Bg;
         var appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Shield;
         Icon = appIcon; _tray.Icon = appIcon;
+        AllowDrop = true;
+        DragEnter += (_, e) => { if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true) e.Effect = DragDropEffects.Copy; };
+        DragDrop += (_, e) =>
+        {
+            if (_running != null || e.Data?.GetData(DataFormats.FileDrop) is not string[] dropped || dropped.Length == 0) return;
+            ShowPage(0);
+            StartScan(dropped);
+        };
 
         var side = new Panel { Dock = DockStyle.Left, Width = 205, BackColor = UiKit.Side };
         var brandHost = new Panel { Dock = DockStyle.Top, Height = 78, Padding = new Padding(0, 10, 0, 6) };
@@ -152,7 +160,7 @@ public sealed class MainForm : Form
         _btnUsb = UiKit.Btn("USB Scan", (_, _) => UsbScan(), false, 120, 44);
         _btnCancel = UiKit.Btn("Dừng", (_, _) => _cts?.Cancel(), false, 80, 44); _btnCancel.Enabled = false;
         var btnLog = UiKit.Btn("Xem log", (_, _) => OpenLog(), false, 90, 44);
-        _status = new Label { Text = "Sẵn sàng. Quick Scan kiểm tra Persistence, Browser, thư mục nóng và USB (~15s).", AutoSize = true, Margin = new Padding(0, 6, 0, 6) };
+        _status = new Label { Text = "Sẵn sàng. Quick Scan kiểm tra Persistence, Browser, thư mục nóng và USB (~15s) — hoặc kéo thả file/thư mục vào đây.", AutoSize = true, Margin = new Padding(0, 6, 0, 6) };
         _bar = new ProgressBar { Dock = DockStyle.Top, Height = 10, Style = ProgressBarStyle.Continuous };
         _results = UiKit.List(("Mức độ", 90), ("Phát hiện", 220), ("Đối tượng", 380), ("Chi tiết", 260));
         _results.CheckBoxes = true;
@@ -388,12 +396,15 @@ public sealed class MainForm : Form
         var usbBtn = UiKit.Btn("Hiện file ẩn USB", (_, _) => RunUsb(), false, 160);
         var rollbackBtn = UiKit.Btn("Rollback Registry…", (_, _) => RollbackRegistry(), false, 165);
         var procNetBtn = UiKit.Btn("Tiến trình && Mạng…", (_, _) => OpenProcessNetViewer(), false, 165);
+        var autorunBtn = UiKit.Btn("Quản lý Khởi động…", (_, _) => OpenAutorunManager(), false, 165);
+        var healthBtn = UiKit.Btn("Kiểm tra bảo mật…", (_, _) => OpenHealthCheck(), false, 160);
         var randBtn = UiKit.Btn("Chạy tên ngẫu nhiên", (_, _) => LaunchRandomName(), false, 165);
         var adminBtn = UiKit.Btn("Chạy lại với quyền Admin", (_, _) => Elevate(), false, 210);
         adminBtn.Visible = !Program.IsAdmin();
         _log = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle };
         var usbRow = UiKit.Row(new Label { Text = "Ổ đĩa:", AutoSize = true, Margin = new Padding(0, 8, 6, 0) }, _drives, usbBtn);
-        p.Controls.Add(_log); p.Controls.Add(UiKit.Row(runBtn, rollbackBtn, procNetBtn, randBtn, adminBtn)); p.Controls.Add(usbRow); p.Controls.Add(_repairChecks);
+        var toolsRow = UiKit.Row(procNetBtn, autorunBtn, healthBtn, randBtn, adminBtn);
+        p.Controls.Add(_log); p.Controls.Add(toolsRow); p.Controls.Add(UiKit.Row(runBtn, rollbackBtn)); p.Controls.Add(usbRow); p.Controls.Add(_repairChecks);
         p.Controls.Add(UiKit.Title("Cứu hộ hệ thống"));
         _log.BringToFront();
         return p;
@@ -641,6 +652,18 @@ public sealed class MainForm : Form
     private void OpenProcessNetViewer()
     {
         using var dlg = new ProcessNetForm(_app);
+        dlg.ShowDialog(this);
+    }
+
+    private void OpenAutorunManager()
+    {
+        using var dlg = new AutorunForm(_app);
+        dlg.ShowDialog(this);
+    }
+
+    private void OpenHealthCheck()
+    {
+        using var dlg = new HealthCheckForm(_app);
         dlg.ShowDialog(this);
     }
 

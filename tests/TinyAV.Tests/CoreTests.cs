@@ -901,4 +901,19 @@ public class FallbackAndRemediationTests
         Assert.True(Remediator.CanHandle(new TinyAV.Core.Models.Detection(TinyAV.Core.Models.DetectionKind.Persistence, TinyAV.Core.Models.Severity.Warning, "PUP.UninstallEntry", @"HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\BadApp")));
         Assert.True(Remediator.CanHandle(new TinyAV.Core.Models.Detection(TinyAV.Core.Models.DetectionKind.Browser, TinyAV.Core.Models.Severity.Warning, "Browser.HijackedShortcut", @"C:\Users\Public\Desktop\Chrome.lnk")));
     }
+
+    [Fact]
+    public void MemoryScanner_AutorunManager_And_SecurityHealthChecker_Work()
+    {
+        Assert.True(MemoryScanner.HasMzHeader(new byte[] { 0x4D, 0x5A, 0x90 }, 3));
+        Assert.False(MemoryScanner.HasMzHeader(new byte[] { 0x90, 0x90, 0x90 }, 3));
+
+        var autoruns = AutorunManager.ListAll();
+        Assert.NotNull(autoruns);
+
+        var health = SecurityHealthChecker.CheckAll();
+        Assert.Equal(5, health.Count);
+        Assert.Contains(health, h => h.Id == "UAC");
+        Assert.Contains(health, h => h.Id == "SMBv1");
+    }
 }

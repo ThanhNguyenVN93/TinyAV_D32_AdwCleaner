@@ -16,6 +16,7 @@ public sealed class ProcessNetForm : Form
     private readonly Button _btnKill;
     private readonly Button _btnVt;
     private readonly Button _btnOpenDir;
+    private readonly Button _btnMem;
     private readonly Label _summary;
     private List<ProcessNetEntry> _all = new();
 
@@ -56,8 +57,9 @@ public sealed class ProcessNetForm : Form
         _btnKill.FlatAppearance.BorderColor = Color.Firebrick;
         _btnVt = UiKit.Btn("Tra VirusTotal", async (_, _) => await LookupVtAsync(), false, 145);
         _btnOpenDir = UiKit.Btn("Mở thư mục", (_, _) => OpenContainingFolder(), false, 130);
+        _btnMem = UiKit.Btn("Quét Injection (RAM)", async (_, _) => await ScanMemoryAsync(), false, 175);
         var btnClose = UiKit.Btn("Đóng", (_, _) => Close(), false, 95);
-        var bottomBar = UiKit.Row(_btnKill, _btnVt, _btnOpenDir, btnClose);
+        var bottomBar = UiKit.Row(_btnKill, _btnVt, _btnOpenDir, _btnMem, btnClose);
         bottomBar.Dock = DockStyle.Bottom;
 
         Controls.Add(_lv);
@@ -253,6 +255,32 @@ public sealed class ProcessNetForm : Form
         {
             Cursor = Cursors.Default;
             UpdateActionButtons();
+        }
+    }
+
+    private async Task ScanMemoryAsync()
+    {
+        _btnMem.Enabled = false;
+        Cursor = Cursors.WaitCursor;
+        _summary.Text = "Đang quét bộ nhớ (MEM_PRIVATE + RWX) các tiến trình đang chạy…";
+        try
+        {
+            var hits = await Task.Run(() => MemoryScanner.ScanAll());
+            if (hits.Count == 0)
+            {
+                MessageBox.Show(this, "Không phát hiện vùng nhớ RWX đáng ngờ (Reflective DLL / Shellcode) ngoài các tiến trình JIT chuẩn.", "Quét Injection (RAM)", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            var lines = hits.Take(20).Select(h =>
+                $"• {h.ProcessName} (PID {h.Pid}) @ 0x{h.BaseAddress:X} ({h.RegionSize / 1024} KB) — {h.Kind}");
+            var more = hits.Count > 20 ? $"\n… và {hits.Count - 20} vùng nhớ khác." : "";
+            MessageBox.Show(this, $"Phát hiện {hits.Count} vùng nhớ thực thi RWX đáng ngờ:\n\n{string.Join("\n", lines)}{more}", "Quét Injection (RAM)", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            Cursor = Cursors.Default;
+            _btnMem.Enabled = true;
+            ApplyFilter();
         }
     }
 
