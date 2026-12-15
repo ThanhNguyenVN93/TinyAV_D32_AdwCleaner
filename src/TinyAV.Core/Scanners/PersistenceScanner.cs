@@ -116,8 +116,11 @@ public sealed class PersistenceScanner
         if (svcs == null) yield break;
         foreach (var name in svcs.GetSubKeyNames())
         {
-            using var k = svcs.OpenSubKey(name);
-            if (k == null) continue;
+            RegistryKey? k;
+            try { k = svcs.OpenSubKey(name); } catch { continue; }
+            using (k)
+            {
+                if (k == null) continue;
             var start = k.GetValue("Start") is int s ? s : -1;
             var type = k.GetValue("Type") is int t ? t : -1;
             // Chỉ quét user-mode service (Own/Share/Interactive) đang bật (Auto=2, Manual=3)
@@ -126,11 +129,12 @@ public sealed class PersistenceScanner
             if (string.IsNullOrWhiteSpace(img)) continue;
             var exe = ExtractExePath(img!);
             if (exe == null || _wl.IsPathExcluded(exe) || WhitelistManager.IsKnownDevToolPath(exe) || !File.Exists(exe)) continue;
-            var (valid, signer) = SignatureVerifier.Verify(exe);
-            if (valid && _ind.BlockedSigners.Any(b => signer?.Contains(b, StringComparison.OrdinalIgnoreCase) == true))
-                yield return new(DetectionKind.Persistence, Severity.Warning, "PUP.BlockedSigner.Service", $@"HKLM\{root}\{name}", $"{img} (signer={signer})");
-            else if (!valid && RiskyMarkers.Any(exe.ToLowerInvariant().Contains))
-                yield return new(DetectionKind.Persistence, Severity.Suspicious, "Persistence.Service.UnsignedUserDir", $@"HKLM\{root}\{name}", img);
+                var (valid, signer) = SignatureVerifier.Verify(exe);
+                if (valid && _ind.BlockedSigners.Any(b => signer?.Contains(b, StringComparison.OrdinalIgnoreCase) == true))
+                    yield return new(DetectionKind.Persistence, Severity.Warning, "PUP.BlockedSigner.Service", $@"HKLM\{root}\{name}", $"{img} (signer={signer})");
+                else if (!valid && RiskyMarkers.Any(exe.ToLowerInvariant().Contains))
+                    yield return new(DetectionKind.Persistence, Severity.Suspicious, "Persistence.Service.UnsignedUserDir", $@"HKLM\{root}\{name}", img);
+            }
         }
     }
 
@@ -143,23 +147,23 @@ public sealed class PersistenceScanner
         };
         foreach (var root in roots)
         {
-            using var k = Registry.LocalMachine.OpenSubKey(root);
+            using var k = SafeOpen(Registry.LocalMachine, root);
             if (k == null) continue;
             foreach (var exeName in k.GetSubKeyNames())
             {
-                using var sub = k.OpenSubKey(exeName);
+                using var sub = SafeOpen(k, exeName);
                 var dbg = sub?.GetValue("Debugger")?.ToString();
                 if (!string.IsNullOrWhiteSpace(dbg) && IsSuspiciousCommand(dbg!))
                     yield return new(DetectionKind.Persistence, Severity.Critical, "Persistence.IFEO.Debugger", $@"HKLM\{root}\{exeName}\Debugger", dbg);
             }
         }
         const string silentRoot = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SilentProcessExit";
-        using var sk = Registry.LocalMachine.OpenSubKey(silentRoot);
+        using var sk = SafeOpen(Registry.LocalMachine, silentRoot);
         if (sk != null)
         {
             foreach (var exeName in sk.GetSubKeyNames())
             {
-                using var sub = sk.OpenSubKey(exeName);
+                using var sub = SafeOpen(sk, exeName);
                 var mon = sub?.GetValue("MonitorProcess")?.ToString();
                 if (!string.IsNullOrWhiteSpace(mon) && IsSuspiciousCommand(mon!))
                     yield return new(DetectionKind.Persistence, Severity.Critical, "Persistence.IFEO.SilentExit", $@"HKLM\{silentRoot}\{exeName}\MonitorProcess", mon);
@@ -204,7 +208,7 @@ public sealed class PersistenceScanner
                 if (k == null) continue;
                 foreach (var handler in k.GetSubKeyNames())
                 {
-                    using var hk = k.OpenSubKey(handler);
+                    using var hk = SafeOpen(k, handler);
                     var clsid = (hk?.GetValue(null)?.ToString() ?? handler).Trim();
                     if (!clsid.StartsWith("{") || !clsid.EndsWith("}")) continue;
                     var dllPath = ResolveClsidInproc(hive, clsid) ?? ResolveClsidInproc(Registry.ClassesRoot, clsid);
@@ -220,10 +224,16 @@ public sealed class PersistenceScanner
         }
     }
 
+    private static RegistryKey? SafeOpen(RegistryKey root, string subKey)
+    {
+        try { return root.OpenSubKey(subKey); }
+        catch { return null; }
+    }
+
     private static string? ResolveClsidInproc(RegistryKey root, string clsid)
     {
         var prefix = root == Registry.ClassesRoot ? $@"CLSID\{clsid}\InprocServer32" : $@"Software\Classes\CLSID\{clsid}\InprocServer32";
-        using var k = root.OpenSubKey(prefix);
+        using var k = SafeOpen(root, prefix);
         return k?.GetValue(null)?.ToString();
     }
 

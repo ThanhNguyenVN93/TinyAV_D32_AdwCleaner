@@ -71,7 +71,7 @@ public sealed class BrowserScanner
                         yield return new(DetectionKind.Browser, Severity.Warning, "PUP.BrowserExtension.Reg", target, "Registry sideload extension nằm trong blacklist");
                         continue;
                     }
-                    using var sub = k.OpenSubKey(id);
+                    using var sub = SafeOpen(k, id);
                     if (sub == null) continue;
                     var updateUrl = sub.GetValue("update_url")?.ToString() ?? "";
                     var extPath = sub.GetValue("path")?.ToString() ?? "";
@@ -84,6 +84,12 @@ public sealed class BrowserScanner
                 }
             }
         }
+    }
+
+    private static RegistryKey? SafeOpen(RegistryKey root, string subKey)
+    {
+        try { return root.OpenSubKey(subKey); }
+        catch { return null; }
     }
 
     public IEnumerable<Detection> ScanUserDataDir(string userDataRoot, string browserName)
