@@ -56,10 +56,13 @@ jobs:
           "$hash  tinyav-db.zip" | Set-Content release_out\tinyav-db.zip.sha256 -NoNewline
 
       - name: Publish DB Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: db-latest
-          name: TinyAV DB (Latest)
-          files: |
-            release_out/tinyav-db.zip
-            release_out/tinyav-db.zip.sha256
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view db-latest *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create db-latest --title "TinyAV DB (Latest)" --notes "Automated DB release" release_out/tinyav-db.zip release_out/tinyav-db.zip.sha256
+          } else {
+            gh release upload db-latest release_out/tinyav-db.zip release_out/tinyav-db.zip.sha256 --clobber
+          }
