@@ -8,6 +8,7 @@ using TinyAV.Core.Scanners;
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 var exeDir = AppContext.BaseDirectory;
 var baseDir = TinyAV.Core.AppPaths.ResolveDataDir(null, exeDir);
+TinyAV.Core.AppLog.Configure("cli", baseDir);
 var dbDir = Path.Combine(baseDir, "db");
 var wl = new WhitelistManager(Path.Combine(baseDir, "whitelist.json"));
 var qm = new QuarantineManager(Path.Combine(baseDir, "Quarantine"), wl);

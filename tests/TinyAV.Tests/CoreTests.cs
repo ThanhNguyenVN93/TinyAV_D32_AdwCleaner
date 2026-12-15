@@ -833,4 +833,30 @@ public class FallbackAndRemediationTests
         }
         finally { try { if (Directory.Exists(custom)) Directory.Delete(custom, true); } catch { } }
     }
+
+    [Fact]
+    public void AppLog_Writes_ChannelAndCombinedDailyLogs()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "tav_log_" + Guid.NewGuid().ToString("N"));
+        var prevDir = Path.GetDirectoryName(TinyAV.Core.AppLog.Dir);
+        var prevChan = TinyAV.Core.AppLog.Channel;
+        try
+        {
+            TinyAV.Core.AppLog.Configure("ui", root);
+            TinyAV.Core.AppLog.Info("hello-log-test");
+
+            Assert.Contains(Path.Combine("logs", "ui"), TinyAV.Core.AppLog.CurrentFile);
+            Assert.Contains(Path.Combine("logs", "all"), TinyAV.Core.AppLog.CombinedFile);
+            Assert.True(File.Exists(TinyAV.Core.AppLog.CurrentFile));
+            Assert.True(File.Exists(TinyAV.Core.AppLog.CombinedFile));
+            var txt = File.ReadAllText(TinyAV.Core.AppLog.CurrentFile);
+            Assert.Contains("|ui]", txt);
+            Assert.Contains("hello-log-test", txt);
+        }
+        finally
+        {
+            TinyAV.Core.AppLog.Configure(prevChan, prevDir);
+            try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch { }
+        }
+    }
 }

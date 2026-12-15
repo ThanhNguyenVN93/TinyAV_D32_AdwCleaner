@@ -49,6 +49,7 @@ public sealed class TinyAvBackgroundService : ServiceBase
 
     protected override void OnStart(string[] args)
     {
+        AppLog.Configure("service", _baseDir);
         AppLog.Info("=== TinyAV Service khởi động ===");
         _wl = new WhitelistManager(Path.Combine(_baseDir, "whitelist.json"));
 

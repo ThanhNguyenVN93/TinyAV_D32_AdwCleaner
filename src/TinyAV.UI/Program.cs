@@ -13,6 +13,8 @@ static class Program
     {
         int bi = Array.IndexOf(args, "--basedir");
         string? baseDir = (bi >= 0 && bi + 1 < args.Length) ? args[bi + 1] : null;
+        var resolvedDir = TinyAV.Core.AppPaths.ResolveDataDir(baseDir);
+        TinyAV.Core.AppLog.Configure("ui", resolvedDir);
         var scanArg = args.FirstOrDefault(a => !a.StartsWith("--") && a != baseDir && (File.Exists(a) || Directory.Exists(a)));
 
         bool createdNew;

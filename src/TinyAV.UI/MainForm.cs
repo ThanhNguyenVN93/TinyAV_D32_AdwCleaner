@@ -233,7 +233,7 @@ public sealed class MainForm : Form
 
     private void ExportReport()
     {
-        var path = Path.Combine(_app.BaseDir, "logs", $"report_{DateTime.Now:yyyyMMdd_HHmmss}.html");
+        var path = Path.Combine(TinyAV.Core.AppLog.Dir, "reports", $"report_{DateTime.Now:yyyyMMdd_HHmmss}.html");
         TinyAV.Core.Reporting.ReportExporter.ExportHtml(path, _lastScanTitle, _lastFilesChecked, _lastElapsed, _found);
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
     }
