@@ -71,6 +71,8 @@ public sealed class PersistenceScanner
         foreach (var d in ScanIfeo()) yield return d;
         foreach (var d in ScanAppInitDlls()) yield return d;
         foreach (var d in ScanShellExtensions()) yield return d;
+        foreach (var d in ScanUninstallPup()) yield return d;
+        foreach (var d in ScanBrowserShortcuts()) yield return d;
 
         foreach (var p in _ind.Paths)
         {
@@ -264,6 +266,89 @@ public sealed class PersistenceScanner
         if (RiskyMarkers.Any(exe.ToLowerInvariant().Contains))
             return new(DetectionKind.Persistence, Severity.Suspicious, "Persistence.Run.UnsignedUserDir", where, cmd);
         return null;
+    }
+
+    private static readonly string[] UninstallRoots =
+    {
+        @"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
+    };
+
+    private static readonly string[] BrowserShortcutNames = { "chrome", "msedge", "firefox", "coccoc", "brave", "opera", "google chrome", "microsoft edge" };
+
+    private IEnumerable<Detection> ScanUninstallPup()
+    {
+        foreach (var (hive, hiveName) in new[] { (Registry.CurrentUser, "HKCU"), (Registry.LocalMachine, "HKLM") })
+            foreach (var root in UninstallRoots)
+            {
+                using var parent = SafeOpen(hive, root);
+                if (parent == null) continue;
+                foreach (var subName in parent.GetSubKeyNames())
+                {
+                    using var sub = SafeOpen(parent, subName);
+                    if (sub == null) continue;
+                    var name = sub.GetValue("DisplayName")?.ToString() ?? "";
+                    var pub = sub.GetValue("Publisher")?.ToString() ?? "";
+                    var loc = sub.GetValue("InstallLocation")?.ToString() ?? "";
+                    var uninst = sub.GetValue("UninstallString")?.ToString() ?? "";
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+
+                    bool badSigner = !string.IsNullOrWhiteSpace(pub) &&
+                        _ind.BlockedSigners.Any(b => pub.Contains(b, StringComparison.OrdinalIgnoreCase));
+                    bool badPath = _ind.Paths.Any(p =>
+                    {
+                        var ex = Environment.ExpandEnvironmentVariables(p);
+                        return (!string.IsNullOrWhiteSpace(loc) && loc.StartsWith(ex, StringComparison.OrdinalIgnoreCase))
+                            || (!string.IsNullOrWhiteSpace(uninst) && uninst.Contains(ex, StringComparison.OrdinalIgnoreCase));
+                    });
+                    if (badSigner || badPath)
+                        yield return new(DetectionKind.Persistence, Severity.Warning, "PUP.UninstallEntry", $@"{hiveName}\{root}\{subName}", $"{name} ({pub})");
+                }
+            }
+    }
+
+    private IEnumerable<Detection> ScanBrowserShortcuts()
+    {
+        var dirs = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar")
+        }.Where(d => !string.IsNullOrWhiteSpace(d) && Directory.Exists(d)).Distinct(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var dir in dirs)
+            foreach (var d in ScanShortcutDir(dir))
+                yield return d;
+    }
+
+    public IEnumerable<Detection> ScanShortcutDir(string dir)
+    {
+        if (!Directory.Exists(dir)) yield break;
+        IEnumerable<string> files;
+        try { files = Directory.EnumerateFiles(dir, "*.lnk", SearchOption.AllDirectories); }
+        catch { yield break; }
+
+        foreach (var f in files)
+        {
+            if (_wl.IsPathExcluded(f)) continue;
+            var li = LnkParser.Parse(f);
+            if (li == null) continue;
+            if (LnkParser.IsMalicious(li, out var why))
+            {
+                yield return new(DetectionKind.Browser, Severity.Warning, "Browser.HijackedShortcut", f, why);
+                continue;
+            }
+            if (!string.IsNullOrWhiteSpace(li.Arguments))
+            {
+                var baseName = Path.GetFileNameWithoutExtension(f).ToLowerInvariant();
+                var targetName = Path.GetFileNameWithoutExtension(li.Target ?? "").ToLowerInvariant();
+                bool isBrowser = BrowserShortcutNames.Any(b => baseName.Contains(b) || targetName == b);
+                if (isBrowser && (li.Arguments!.Contains("http://", StringComparison.OrdinalIgnoreCase) || li.Arguments.Contains("https://", StringComparison.OrdinalIgnoreCase)))
+                    yield return new(DetectionKind.Browser, Severity.Warning, "Browser.HijackedShortcut", f, $"Shortcut trình duyệt bị chèn URL: {li.Arguments}");
+            }
+        }
     }
 
     public static (RegistryKey? Hive, string Sub) SplitKey(string full)

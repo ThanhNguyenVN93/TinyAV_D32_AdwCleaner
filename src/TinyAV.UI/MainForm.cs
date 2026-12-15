@@ -103,10 +103,11 @@ public sealed class MainForm : Form
             if (_app.Settings.CanaryGuard) _canary.Start();
             if (_app.Settings.StartWithWindows) ShellIntegration.SetStartup(Application.ExecutablePath, true); // tự khôi phục/cập nhật đường dẫn nếu di chuyển thư mục portable
             UpdateGuardBadge();
-            _dbAutoTimer.Tick += async (_, _) => await AutoUpdateDbIfDueAsync();
+            _dbAutoTimer.Tick += async (_, _) => { await AutoUpdateDbIfDueAsync(); ScheduledScanIfDue(); };
             _dbAutoTimer.Start();
             await Task.Delay(5000);
             await AutoUpdateDbIfDueAsync();
+            ScheduledScanIfDue();
         };
         if (startInTray)
         {
@@ -507,6 +508,10 @@ public sealed class MainForm : Form
         behChk.CheckedChanged += (_, _) => { _app.Settings.BehaviorMonitor = behChk.Checked; _app.SaveSettings(); if (behChk.Checked) _behavior.Start(); else _behavior.Stop(); UpdateGuardBadge(); };
         var canChk = new CheckBox { Text = "Bật Anti-Ransomware Canary (file mồi bảo vệ Desktop / Documents / Pictures)", AutoSize = true, Checked = _app.Settings.CanaryGuard, Margin = new Padding(0, 6, 0, 0) };
         canChk.CheckedChanged += (_, _) => { _app.Settings.CanaryGuard = canChk.Checked; _app.SaveSettings(); if (canChk.Checked) _canary.Start(); else _canary.Stop(); UpdateGuardBadge(); };
+        var autoQuarChk = new CheckBox { Text = "Tự động cách ly ngay khi Real-time Guard phát hiện Critical", AutoSize = true, Checked = _app.Settings.AutoQuarantineCritical, Margin = new Padding(0, 6, 0, 0) };
+        autoQuarChk.CheckedChanged += (_, _) => { _app.Settings.AutoQuarantineCritical = autoQuarChk.Checked; _app.SaveSettings(); };
+        var schedScanChk = new CheckBox { Text = "Lên lịch tự động Quick Scan mỗi 24 giờ (khi chạy ngầm)", AutoSize = true, Checked = _app.Settings.ScheduledScanDaily, Margin = new Padding(0, 6, 0, 0) };
+        schedScanChk.CheckedChanged += (_, _) => { _app.Settings.ScheduledScanDaily = schedScanChk.Checked; _app.SaveSettings(); };
         var shellChk = new CheckBox { Text = "Thêm 'Quét bằng TinyAV' vào menu chuột phải Windows Explorer", AutoSize = true, Checked = ShellIntegration.IsInstalled(), Margin = new Padding(0, 6, 0, 0) };
         shellChk.CheckedChanged += (_, _) => { if (shellChk.Checked) ShellIntegration.Install(Application.ExecutablePath); else ShellIntegration.Uninstall(); };
         var startupChk = new CheckBox { Text = "Khởi động TinyAV cùng Windows (chạy ngầm ở khay hệ thống)", AutoSize = true, Checked = _app.Settings.StartWithWindows || ShellIntegration.IsStartupEnabled(), Margin = new Padding(0, 6, 0, 0) };
@@ -537,6 +542,8 @@ public sealed class MainForm : Form
             _app.Settings.AmsiFallback = amsiChk.Checked;
             _app.Settings.BehaviorMonitor = behChk.Checked;
             _app.Settings.CanaryGuard = canChk.Checked;
+            _app.Settings.AutoQuarantineCritical = autoQuarChk.Checked;
+            _app.Settings.ScheduledScanDaily = schedScanChk.Checked;
             _app.Settings.StartWithWindows = startupChk.Checked;
             _app.Settings.CloudVerify = cloudChk.Checked;
             _app.SaveSettings();
@@ -552,7 +559,7 @@ public sealed class MainForm : Form
             new Label { Text = "URL gói DB (.zip):", AutoSize = true, Margin = new Padding(0, 6, 0, 2) }, _urlBox,
             new Label { Text = "SHA-256 gói DB (tùy chọn, khuyến nghị):", AutoSize = true, Margin = new Padding(0, 6, 0, 2) }, _shaBox,
             new Panel { Height = 6, Width = 10 }, updRow, autoUpdChk,
-            Sec("2. Bảo vệ thời gian thực & Hành vi"), _watchChk, note, amsiChk, behChk, canChk,
+            Sec("2. Bảo vệ thời gian thực & Hành vi"), _watchChk, note, amsiChk, behChk, canChk, autoQuarChk, schedScanChk,
             Sec("3. Mạng C2 & Tích hợp hệ thống"), netRow, svcRow, shellChk, startupChk,
             Sec("4. Tra hash trên đám mây (chỉ gửi SHA-256)"), cloudRow, cloudChk });
         p.Controls.Add(flow);
@@ -709,8 +716,29 @@ public sealed class MainForm : Form
         UpdateGuardBadge();
     }
 
+    private void ScheduledScanIfDue()
+    {
+        if (!_app.Settings.ScheduledScanDaily || _running != null) return;
+        if ((DateTime.UtcNow - _app.Settings.LastScheduledScanUtc) < TimeSpan.FromHours(24)) return;
+        _app.Settings.LastScheduledScanUtc = DateTime.UtcNow;
+        _app.SaveSettings();
+        TinyAV.Core.AppLog.Info("Scheduled Scan: bắt đầu Quick Scan định kỳ 24h");
+        StartScan(null);
+    }
+
     private void OnWatcherDetected(Detection d)
     {
+        if (_app.Settings.AutoQuarantineCritical && d.Severity == Severity.Critical && File.Exists(d.Target))
+        {
+            try
+            {
+                _app.Quarantine.Quarantine(d.Target, d.Name);
+                TinyAV.Core.AppLog.Warn($"Auto-Quarantine: {d.Name} → {d.Target}");
+                _tray.ShowBalloonTip(8000, "TinyAV: Đã tự động cách ly", $"{d.Name}\n{d.Target}", ToolTipIcon.Warning);
+                return;
+            }
+            catch (Exception ex) { TinyAV.Core.AppLog.Error("Auto-Quarantine thất bại", ex); }
+        }
         _pending.Add(d); _found.Add(d);
         var it = new ListViewItem(new[] { d.Severity.ToString(), d.Name, d.Target, d.Detail ?? "" }) { Tag = d, ForeColor = d.Severity == Severity.Critical ? Color.Firebrick : Color.DarkOrange };
         _results.Items.Add(it); _btnClean.Enabled = _btnIgnore.Enabled = true;

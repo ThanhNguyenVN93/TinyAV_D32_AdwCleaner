@@ -17,6 +17,9 @@ public sealed class AppSettings
     public bool CanaryGuard { get; set; }
     public bool StartWithWindows { get; set; }
     public bool AutoUpdateDb { get; set; } = true;
+    public bool AutoQuarantineCritical { get; set; }
+    public bool ScheduledScanDaily { get; set; }
+    public DateTime LastScheduledScanUtc { get; set; } = DateTime.MinValue;
     public string LastAppUpdateSha256 { get; set; } = "";
 }
 

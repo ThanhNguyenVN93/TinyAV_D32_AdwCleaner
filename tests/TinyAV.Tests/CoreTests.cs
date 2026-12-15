@@ -875,4 +875,30 @@ public class FallbackAndRemediationTests
         var pid = System.Diagnostics.Process.GetCurrentProcess().Id;
         Assert.Contains(snap, e => e.Pid == pid);
     }
+
+    [Fact]
+    public void DbBuilder_ParsesThreatFoxCsv_And_ZipText_And_RemediatorHandlesPupShortcut()
+    {
+        var sha = new string('a', 64);
+        var csv = $"# comment\n\"2026-12-15\",\"101\",\"{sha}\",\"sha256_hash\",\"payload\",\"LummaStealer\"\n";
+        var parsed = DbBuilder.ParseThreatFoxCsv(csv).ToList();
+        Assert.Single(parsed);
+        Assert.Equal(sha, parsed[0].Sha256);
+        Assert.Equal("LummaStealer", parsed[0].Family);
+
+        using (var ms = new MemoryStream())
+        {
+            using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true))
+            {
+                var entry = zip.CreateEntry("full_sha256.txt");
+                using var sw = new StreamWriter(entry.Open());
+                sw.WriteLine(sha);
+            }
+            var txt = DbBuilder.ReadTextMaybeZip(ms.ToArray());
+            Assert.Contains(sha, txt);
+        }
+
+        Assert.True(Remediator.CanHandle(new TinyAV.Core.Models.Detection(TinyAV.Core.Models.DetectionKind.Persistence, TinyAV.Core.Models.Severity.Warning, "PUP.UninstallEntry", @"HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\BadApp")));
+        Assert.True(Remediator.CanHandle(new TinyAV.Core.Models.Detection(TinyAV.Core.Models.DetectionKind.Browser, TinyAV.Core.Models.Severity.Warning, "Browser.HijackedShortcut", @"C:\Users\Public\Desktop\Chrome.lnk")));
+    }
 }

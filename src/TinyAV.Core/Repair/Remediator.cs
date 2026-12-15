@@ -14,8 +14,8 @@ public sealed class Remediator
 
     public static bool CanHandle(Detection d) =>
         (d.Kind == DetectionKind.Persistence &&
-         (d.Name.StartsWith("Persistence.Run.") || d.Name == "PUP.BlockedSigner" || d.Name == "PUP.BlockedSigner.Service" || d.Name == "Persistence.Service.UnsignedUserDir" || d.Name.StartsWith("Persistence.Winlogon.") || d.Name.StartsWith("Persistence.WMI.") || d.Name == "Persistence.Task.UserDir" || d.Name.StartsWith("Persistence.IFEO.") || d.Name == "Persistence.AppInitDll" || d.Name == "Persistence.ShellExt.UnsignedUserDir" || d.Name == "PUP.KnownRegistry"))
-        || (d.Kind == DetectionKind.Browser && (d.Name == "Browser.ForcedPolicy" || d.Name == "PUP.BrowserExtension" || d.Name == "PUP.BrowserExtension.Reg" || d.Name == "Browser.SuspiciousSideloadExt" || d.Name == "Browser.RiskyThirdPartyExt" || d.Name == "Browser.HijackedPref" || d.Name == "Browser.FirefoxHijackedPref"))
+         (d.Name.StartsWith("Persistence.Run.") || d.Name == "PUP.BlockedSigner" || d.Name == "PUP.BlockedSigner.Service" || d.Name == "Persistence.Service.UnsignedUserDir" || d.Name.StartsWith("Persistence.Winlogon.") || d.Name.StartsWith("Persistence.WMI.") || d.Name == "Persistence.Task.UserDir" || d.Name.StartsWith("Persistence.IFEO.") || d.Name == "Persistence.AppInitDll" || d.Name == "Persistence.ShellExt.UnsignedUserDir" || d.Name == "PUP.KnownRegistry" || d.Name == "PUP.UninstallEntry"))
+        || (d.Kind == DetectionKind.Browser && (d.Name == "Browser.ForcedPolicy" || d.Name == "PUP.BrowserExtension" || d.Name == "PUP.BrowserExtension.Reg" || d.Name == "Browser.SuspiciousSideloadExt" || d.Name == "Browser.RiskyThirdPartyExt" || d.Name == "Browser.HijackedPref" || d.Name == "Browser.FirefoxHijackedPref" || d.Name == "Browser.HijackedShortcut"))
         || d.Name == "Office.Macro.Suspicious"
         || d.Name == "ADS.HiddenPayload";
 
@@ -44,6 +44,10 @@ public sealed class Remediator
                 return FixBrowserPreferences(d.Target);
             if (d.Name == "Browser.FirefoxHijackedPref")
                 return FixFirefoxPrefs(d.Target);
+            if (d.Name == "Browser.HijackedShortcut")
+                return FixHijackedShortcut(d.Target);
+            if (d.Name == "PUP.UninstallEntry")
+                return FixPupUninstall(d.Target);
             if (d.Name == "Office.Macro.Suspicious")
             {
                 var (ok, msg) = OfficeMacroScanner.SanitizeOpenXml(d.Target, _backupDir);
@@ -177,6 +181,47 @@ public sealed class Remediator
         }).ToArray();
         File.WriteAllLines(prefsJsPath, kept);
         return new(true, "Đã dọn hijacker khỏi Firefox prefs.js (có backup)");
+    }
+
+    private RemediationResult FixPupUninstall(string regTarget)
+    {
+        var (hive, parentKey, subName) = SplitRegistryTarget(regTarget);
+        if (hive == null) return new(false, "Target không hợp lệ");
+        var fullSub = parentKey + "\\" + subName;
+        using var parent = RegistryBackup.HiveOf(hive).OpenSubKey(parentKey, true);
+        if (parent == null) return new(false, "Không mở được nhánh Uninstall (cần Admin cho HKLM)");
+        using (var sub = parent.OpenSubKey(subName, false))
+        {
+            if (sub == null) return new(false, "Mục Uninstall không còn tồn tại");
+            var bk = new RegistryBackup(_backupDir);
+            foreach (var v in sub.GetValueNames()) bk.Record(hive, fullSub, v);
+            bk.Save("uninstall_" + SafeName(subName));
+        }
+        parent.DeleteSubKeyTree(subName, false);
+        return new(true, $"Đã xóa mục Uninstall PUP '{subName}' (có backup)");
+    }
+
+    private RemediationResult FixHijackedShortcut(string lnkPath)
+    {
+        if (!File.Exists(lnkPath)) return new(false, "Shortcut không còn tồn tại");
+        File.Copy(lnkPath, Path.Combine(_backupDir, $"lnk_{DateTime.Now:yyyyMMdd_HHmmss}_{SafeName(Path.GetFileName(lnkPath))}"), true);
+        var shellType = Type.GetTypeFromProgID("WScript.Shell");
+        if (shellType == null) return new(false, "Không khởi tạo được WScript.Shell");
+        var shell = Activator.CreateInstance(shellType);
+        try
+        {
+            var sc = shellType.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { lnkPath });
+            if (sc == null) return new(false, "Không đọc được shortcut .lnk");
+            try
+            {
+                var scType = sc.GetType();
+                scType.InvokeMember("Arguments", System.Reflection.BindingFlags.SetProperty, null, sc, new object[] { "" });
+                scType.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, sc, null);
+            }
+            finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(sc); }
+        }
+        finally { if (shell != null) System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell); }
+        return new(true, "Đã xóa tham số độc hại khỏi shortcut .lnk (có backup)");
     }
 
     private RemediationResult FixBrowserExtension(string extDir)

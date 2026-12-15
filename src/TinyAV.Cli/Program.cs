@@ -116,6 +116,8 @@ switch (pos[0])
         };
         o.YaraExtra = args.Contains("--yara-extra");
         o.YaraForge = args.Contains("--yara-forge");
+        o.BazaarFull = args.Contains("--bazaar-full");
+        o.ThreatFox = args.Contains("--threatfox");
         o.ExtChromeMalIds = args.Contains("--ext-chrome-mal-ids");
         o.ExtUrl = Opt("--ext-url");
         for (int i = 0; i + 1 < args.Length; i++) if (args[i] == "--yara-url") o.YaraUrls.Add(args[i + 1]);

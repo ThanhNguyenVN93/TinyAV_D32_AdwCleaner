@@ -15,6 +15,8 @@ public sealed class DbBuildOptions
     public string? AuthKey { get; set; }           // abuse.ch Auth-Key (hoặc env ABUSECH_AUTH_KEY)
     public string? HashFile { get; set; }          // file txt mỗi dòng 1 SHA-256 (thay cho tải MalwareBazaar)
     public bool NoBazaar { get; set; }
+    public bool BazaarFull { get; set; }           // tải MalwareBazaar Full SHA-256 dump (miễn phí, không cần Auth-Key)
+    public bool ThreatFox { get; set; }            // tải ThreatFox SHA-256 export (abuse.ch)
     public int? Limit { get; set; }
     public string? ClamHsb { get; set; }           // .hsb/.hdb: sha256:size:name
     public bool Clam { get; set; }                 // tự tải main.cvd + daily.cvd (~110 MB) từ database.clamav.net
@@ -37,6 +39,8 @@ public sealed class DbBuildOptions
 public static class DbBuilder
 {
     public const string BazaarApi = "https://mb-api.abuse.ch/api/v1/";
+    public const string BazaarFullUrl = "https://bazaar.abuse.ch/export/txt/sha256/full/";
+    public const string ThreatFoxSha256Url = "https://threatfox.abuse.ch/export/csv/sha256/recent/";
     public const string YaraUrl = "https://github.com/Neo23x0/signature-base/archive/refs/heads/master.zip";
     public const string YaraForgeCoreUrl = "https://github.com/YARAHQ/yara-forge/releases/latest/download/yara-forge-rules-core.zip";
     public const string ChromeMalIdsUrl = "https://raw.githubusercontent.com/The-Privacy-Commons-Institute/chrome-mal-ids/master/data/current-list.txt";
@@ -83,6 +87,47 @@ public static class DbBuilder
         {
             var l = raw.Trim().ToLowerInvariant();
             if (l.Length == 64 && Hex64.IsMatch(l)) yield return l;
+        }
+    }
+
+    /// <summary>Đọc nội dung text từ byte[] (tự giải nén nếu là gói .zip PK).</summary>
+    public static string ReadTextMaybeZip(byte[] raw)
+    {
+        if (raw.Length >= 4 && raw[0] == (byte)'P' && raw[1] == (byte)'K')
+        {
+            using var ms = new MemoryStream(raw);
+            using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
+            var sb = new StringBuilder();
+            foreach (var e in zip.Entries)
+            {
+                if (string.IsNullOrEmpty(e.Name)) continue;
+                using var sr = new StreamReader(e.Open(), Encoding.UTF8);
+                sb.AppendLine(sr.ReadToEnd());
+            }
+            return sb.ToString();
+        }
+        return Encoding.UTF8.GetString(raw);
+    }
+
+    /// <summary>Parse ThreatFox CSV export để trích (sha256, malware_printable).</summary>
+    public static IEnumerable<(string Sha256, string? Family)> ParseThreatFoxCsv(string csv)
+    {
+        foreach (var raw in csv.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith("#")) continue;
+            var cols = line.Split(',');
+            string? sha = null;
+            string? fam = null;
+            for (int i = 0; i < cols.Length; i++)
+            {
+                var tok = cols[i].Trim().Trim('"');
+                if (sha == null && tok.Length == 64 && Hex64.IsMatch(tok.ToLowerInvariant()))
+                    sha = tok.ToLowerInvariant();
+                else if (i >= 4 && i <= 6 && fam == null && tok.Length > 1 && !tok.Contains("sha256") && !tok.Contains("payload") && !tok.Contains("botnet"))
+                    fam = tok;
+            }
+            if (sha != null) yield return (sha, fam);
         }
     }
 
@@ -265,6 +310,33 @@ public static class DbBuilder
             else if (!string.IsNullOrEmpty(key)) { log("MalwareBazaar API get_recent/" + o.BazaarSelector); list = BazaarRecent(key, o.BazaarSelector); }
             else log("BỎ QUA MalwareBazaar: abuse.ch yêu cầu Auth-Key miễn phí (https://auth.abuse.ch) — dùng --auth-key hoặc biến ABUSECH_AUTH_KEY, hoặc --input/--url/--clam-*.");
             if (list != null) foreach (var h in list) entries[h] = (null, "MalwareBazaar");
+        }
+        if (o.BazaarFull)
+        {
+            log("Tải MalwareBazaar Full SHA-256 dump ...");
+            try
+            {
+                var txt = ReadTextMaybeZip(Download(BazaarFullUrl));
+                int added = 0;
+                foreach (var h in ParseHashes(txt)) { if (!entries.ContainsKey(h)) { entries[h] = (null, "MalwareBazaar.Full"); added++; } }
+                log($"MalwareBazaar Full: +{added:N0} SHA-256");
+            }
+            catch (Exception ex) when (ex is WebException or InvalidDataException) { log("  BỎ QUA MalwareBazaar Full: " + ex.Message); }
+        }
+        if (o.ThreatFox)
+        {
+            log("Tải ThreatFox SHA-256 export ...");
+            try
+            {
+                var txt = ReadTextMaybeZip(Download(ThreatFoxSha256Url));
+                int added = 0;
+                foreach (var (sha, fam) in ParseThreatFoxCsv(txt))
+                {
+                    if (!entries.ContainsKey(sha)) { entries[sha] = (fam, "ThreatFox"); added++; }
+                }
+                log($"ThreatFox: +{added:N0} SHA-256");
+            }
+            catch (Exception ex) when (ex is WebException or InvalidDataException) { log("  BỎ QUA ThreatFox: " + ex.Message); }
         }
         var clam = new ClamData();
         if (o.ClamHsb != null) ParseClamLines(File.ReadAllText(o.ClamHsb), clam);
