@@ -859,4 +859,20 @@ public class FallbackAndRemediationTests
             try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch { }
         }
     }
+
+    [Fact]
+    public void ProcessNetInspector_FiltersLoopbackAndReturnsRunningProcesses()
+    {
+        Assert.False(ProcessNetInspector.IsExternalIp(System.Net.IPAddress.Loopback));
+        Assert.False(ProcessNetInspector.IsExternalIp(System.Net.IPAddress.IPv6Loopback));
+        Assert.False(ProcessNetInspector.IsExternalIp(System.Net.IPAddress.Any));
+        Assert.True(ProcessNetInspector.IsExternalIp(System.Net.IPAddress.Parse("8.8.8.8")));
+
+        var conns = ProcessNetInspector.GetExternalTcpConnections();
+        Assert.DoesNotContain(conns, c => c.RemoteAddress == "127.0.0.1" || c.RemoteAddress == "::1" || c.RemotePort <= 0);
+
+        var snap = ProcessNetInspector.Snapshot();
+        var pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+        Assert.Contains(snap, e => e.Pid == pid);
+    }
 }

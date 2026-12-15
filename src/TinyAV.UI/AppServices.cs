@@ -17,6 +17,7 @@ public sealed class AppSettings
     public bool CanaryGuard { get; set; }
     public bool StartWithWindows { get; set; }
     public bool AutoUpdateDb { get; set; } = true;
+    public string LastAppUpdateSha256 { get; set; } = "";
 }
 
 /// <summary>Portable: mọi dữ liệu (db/, Quarantine/, whitelist.json, settings.json) nằm cạnh exe.</summary>

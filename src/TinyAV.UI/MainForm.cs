@@ -89,6 +89,7 @@ public sealed class MainForm : Form
         var trayMenu = new ContextMenuStrip();
         trayMenu.Items.Add("Mở TinyAV", null, (_, _) => { Show(); WindowState = FormWindowState.Normal; ShowInTaskbar = true; Activate(); });
         trayMenu.Items.Add("⚡ Quick Scan", null, (_, _) => { Show(); WindowState = FormWindowState.Normal; ShowInTaskbar = true; ShowPage(0); StartScan(null); });
+        trayMenu.Items.Add("Tiến trình & Mạng…", null, (_, _) => { Show(); WindowState = FormWindowState.Normal; ShowInTaskbar = true; OpenProcessNetViewer(); });
         trayMenu.Items.Add("Thoát", null, (_, _) => { _allowExit = true; Close(); });
         _tray.ContextMenuStrip = trayMenu;
         _tray.BalloonTipClicked += (_, _) => { ShowPage(0); Show(); WindowState = FormWindowState.Normal; ShowInTaskbar = true; Activate(); };
@@ -385,12 +386,13 @@ public sealed class MainForm : Form
         var runBtn = UiKit.Btn("Chạy mục đã chọn", (_, _) => RunRepairs(), true, 170);
         var usbBtn = UiKit.Btn("Hiện file ẩn USB", (_, _) => RunUsb(), false, 160);
         var rollbackBtn = UiKit.Btn("Rollback Registry…", (_, _) => RollbackRegistry(), false, 165);
+        var procNetBtn = UiKit.Btn("Tiến trình && Mạng…", (_, _) => OpenProcessNetViewer(), false, 165);
         var randBtn = UiKit.Btn("Chạy tên ngẫu nhiên", (_, _) => LaunchRandomName(), false, 165);
         var adminBtn = UiKit.Btn("Chạy lại với quyền Admin", (_, _) => Elevate(), false, 210);
         adminBtn.Visible = !Program.IsAdmin();
         _log = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle };
         var usbRow = UiKit.Row(new Label { Text = "Ổ đĩa:", AutoSize = true, Margin = new Padding(0, 8, 6, 0) }, _drives, usbBtn);
-        p.Controls.Add(_log); p.Controls.Add(UiKit.Row(runBtn, rollbackBtn, randBtn, adminBtn)); p.Controls.Add(usbRow); p.Controls.Add(_repairChecks);
+        p.Controls.Add(_log); p.Controls.Add(UiKit.Row(runBtn, rollbackBtn, procNetBtn, randBtn, adminBtn)); p.Controls.Add(usbRow); p.Controls.Add(_repairChecks);
         p.Controls.Add(UiKit.Title("Cứu hộ hệ thống"));
         _log.BringToFront();
         return p;
@@ -541,7 +543,9 @@ public sealed class MainForm : Form
             UpdateGuardBadge();
             MessageBox.Show(this, "Đã lưu toàn bộ cài đặt.", "TinyAV");
         }, true, 140);
-        var updRow = UiKit.Row(upd, saveAllBtn);
+        Button? appUpdBtn = null;
+        appUpdBtn = UiKit.Btn("Kiểm tra cập nhật App", async (_, _) => await CheckAndUpdateAppAsync(appUpdBtn!), false, 185);
+        var updRow = UiKit.Row(upd, appUpdBtn, saveAllBtn);
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(0, 0, 12, 16) };
         flow.Controls.AddRange(new Control[] { UiKit.Title("Cài đặt && Cơ sở dữ liệu"),
             Sec("1. Cơ sở dữ liệu"), _dbLabel,
@@ -625,6 +629,61 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) { TinyAV.Core.AppLog.Warn("UI AutoUpdateDB: " + ex.Message); }
         finally { if (wasWatching && _watchChk.Checked) _watcher.Start(); }
+    }
+
+    private void OpenProcessNetViewer()
+    {
+        using var dlg = new ProcessNetForm(_app);
+        dlg.ShowDialog(this);
+    }
+
+    private async Task CheckAndUpdateAppAsync(Button btn)
+    {
+        if (_running != null) { MessageBox.Show(this, "Đang quét, hãy đợi xong.", "Cập nhật App"); return; }
+        var appDir = Path.GetDirectoryName(Application.ExecutablePath)!;
+        btn.Enabled = false;
+        var prevText = btn.Text;
+        btn.Text = "Đang kiểm tra…";
+        try
+        {
+            string? remoteSha = null;
+            try { remoteSha = await AppUpdater.FetchRemoteSha256Async(AppUpdater.DefaultAppZipUrl); } catch { }
+
+            bool sameAsLast = !string.IsNullOrWhiteSpace(remoteSha) &&
+                              remoteSha!.Equals(_app.Settings.LastAppUpdateSha256, StringComparison.OrdinalIgnoreCase);
+
+            var prompt = sameAsLast
+                ? $"Bạn đang dùng bản mới nhất (SHA-256: {remoteSha!.Substring(0, 12)}…).\n\nVẫn muốn tải lại và cài đè từ app-latest?"
+                : $"Có bản TinyAV-win-x64.zip trên GitHub (app-latest){(remoteSha != null ? $"\nSHA-256: {remoteSha.Substring(0, 12)}…" : "")}.\n\nTinyAV sẽ tải về, đóng ứng dụng để cập nhật và tự khởi động lại. Tiếp tục?";
+
+            if (MessageBox.Show(this, prompt, "Kiểm tra cập nhật App", MessageBoxButtons.YesNo, sameAsLast ? MessageBoxIcon.Information : MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            AppUpdater.EnsureDirectoryWritable(appDir);
+            btn.Text = "Đang tải App…";
+            var stageDir = Path.Combine(Path.GetTempPath(), "tinyav_app_stage_" + Guid.NewGuid().ToString("N"));
+            var gotSha = await AppUpdater.DownloadAndStageAsync(AppUpdater.DefaultAppZipUrl, remoteSha, stageDir);
+
+            _app.Settings.LastAppUpdateSha256 = gotSha;
+            _app.SaveSettings();
+
+            AppUpdater.LaunchSelfReplaceScript(stageDir, appDir, System.Diagnostics.Process.GetCurrentProcess().Id);
+            _allowExit = true;
+            Close();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, $"Không có quyền ghi vào thư mục ứng dụng:\n{appDir}\n\nHãy chạy TinyAV với quyền Admin (tab Cứu hộ hệ thống → Chạy lại với quyền Admin).", "Cập nhật App", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        catch (Exception ex)
+        {
+            TinyAV.Core.AppLog.Error("App update", ex);
+            MessageBox.Show(this, ex.Message, "Cập nhật App thất bại", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            if (!IsDisposed) { btn.Text = prevText; btn.Enabled = true; }
+        }
     }
 
     private async Task UpdateDb()
