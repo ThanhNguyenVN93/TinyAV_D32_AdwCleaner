@@ -14,7 +14,7 @@ public sealed class Remediator
 
     public static bool CanHandle(Detection d) =>
         (d.Kind == DetectionKind.Persistence &&
-         (d.Name.StartsWith("Persistence.Run.") || d.Name == "PUP.BlockedSigner" || d.Name == "PUP.BlockedSigner.Service" || d.Name == "Persistence.Service.UnsignedUserDir" || d.Name.StartsWith("Persistence.Winlogon.") || d.Name.StartsWith("Persistence.WMI.") || d.Name == "Persistence.Task.UserDir" || d.Name == "PUP.KnownRegistry"))
+         (d.Name.StartsWith("Persistence.Run.") || d.Name == "PUP.BlockedSigner" || d.Name == "PUP.BlockedSigner.Service" || d.Name == "Persistence.Service.UnsignedUserDir" || d.Name.StartsWith("Persistence.Winlogon.") || d.Name.StartsWith("Persistence.WMI.") || d.Name == "Persistence.Task.UserDir" || d.Name.StartsWith("Persistence.IFEO.") || d.Name == "Persistence.AppInitDll" || d.Name == "Persistence.ShellExt.UnsignedUserDir" || d.Name == "PUP.KnownRegistry"))
         || (d.Kind == DetectionKind.Browser && (d.Name == "Browser.ForcedPolicy" || d.Name == "PUP.BrowserExtension" || d.Name == "PUP.BrowserExtension.Reg" || d.Name == "Browser.SuspiciousSideloadExt" || d.Name == "Browser.RiskyThirdPartyExt" || d.Name == "Browser.HijackedPref" || d.Name == "Browser.FirefoxHijackedPref"));
 
     public RemediationResult Fix(Detection d)
@@ -32,6 +32,8 @@ public sealed class Remediator
                 return FixScheduledTask(d.Target);
             if (d.Name == "Persistence.Service.UnsignedUserDir" || d.Name == "PUP.BlockedSigner.Service")
                 return FixService(d.Target);
+            if (d.Name == "Persistence.ShellExt.UnsignedUserDir")
+                return FixBrowserPolicy(d.Target);
             if (d.Name == "Browser.ForcedPolicy" || d.Name == "PUP.BrowserExtension.Reg" || d.Name == "Browser.SuspiciousSideloadExt")
                 return FixBrowserPolicy(d.Target);
             if (d.Name == "PUP.BrowserExtension" || d.Name == "Browser.RiskyThirdPartyExt")

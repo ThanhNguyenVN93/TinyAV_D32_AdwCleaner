@@ -68,6 +68,9 @@ public sealed class PersistenceScanner
 
         foreach (var d in ScanTasks()) yield return d;
         foreach (var d in ScanServices()) yield return d;
+        foreach (var d in ScanIfeo()) yield return d;
+        foreach (var d in ScanAppInitDlls()) yield return d;
+        foreach (var d in ScanShellExtensions()) yield return d;
 
         foreach (var p in _ind.Paths)
         {
@@ -129,6 +132,112 @@ public sealed class PersistenceScanner
             else if (!valid && RiskyMarkers.Any(exe.ToLowerInvariant().Contains))
                 yield return new(DetectionKind.Persistence, Severity.Suspicious, "Persistence.Service.UnsignedUserDir", $@"HKLM\{root}\{name}", img);
         }
+    }
+
+    private IEnumerable<Detection> ScanIfeo()
+    {
+        var roots = new[]
+        {
+            @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options",
+            @"SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Image File Execution Options"
+        };
+        foreach (var root in roots)
+        {
+            using var k = Registry.LocalMachine.OpenSubKey(root);
+            if (k == null) continue;
+            foreach (var exeName in k.GetSubKeyNames())
+            {
+                using var sub = k.OpenSubKey(exeName);
+                var dbg = sub?.GetValue("Debugger")?.ToString();
+                if (!string.IsNullOrWhiteSpace(dbg) && IsSuspiciousCommand(dbg!))
+                    yield return new(DetectionKind.Persistence, Severity.Critical, "Persistence.IFEO.Debugger", $@"HKLM\{root}\{exeName}\Debugger", dbg);
+            }
+        }
+        const string silentRoot = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SilentProcessExit";
+        using var sk = Registry.LocalMachine.OpenSubKey(silentRoot);
+        if (sk != null)
+        {
+            foreach (var exeName in sk.GetSubKeyNames())
+            {
+                using var sub = sk.OpenSubKey(exeName);
+                var mon = sub?.GetValue("MonitorProcess")?.ToString();
+                if (!string.IsNullOrWhiteSpace(mon) && IsSuspiciousCommand(mon!))
+                    yield return new(DetectionKind.Persistence, Severity.Critical, "Persistence.IFEO.SilentExit", $@"HKLM\{silentRoot}\{exeName}\MonitorProcess", mon);
+            }
+        }
+    }
+
+    private IEnumerable<Detection> ScanAppInitDlls()
+    {
+        foreach (var root in new[] { @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows", @"SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Windows" })
+        {
+            using var k = Registry.LocalMachine.OpenSubKey(root);
+            if (k == null) continue;
+            if ((k.GetValue("LoadAppInit_DLLs") is int l ? l : 0) != 1) continue;
+            var dlls = k.GetValue("AppInit_DLLs")?.ToString();
+            if (string.IsNullOrWhiteSpace(dlls)) continue;
+            foreach (var raw in dlls!.Split(new[] { ' ', ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var p = Environment.ExpandEnvironmentVariables(raw.Trim('"'));
+                if (_wl.IsPathExcluded(p) || WhitelistManager.IsKnownDevToolPath(p)) continue;
+                var (valid, signer) = File.Exists(p) ? SignatureVerifier.Verify(p) : (false, null);
+                if (!(valid && _wl.IsSignerTrusted(signer)))
+                    yield return new(DetectionKind.Persistence, Severity.Critical, "Persistence.AppInitDll", $@"HKLM\{root}\AppInit_DLLs", p);
+            }
+        }
+    }
+
+    private IEnumerable<Detection> ScanShellExtensions()
+    {
+        var roots = new[]
+        {
+            @"*\shellex\ContextMenuHandlers",
+            @"Directory\shellex\ContextMenuHandlers",
+            @"Folder\shellex\ContextMenuHandlers"
+        };
+        foreach (var (hive, hiveName) in new[] { (Registry.CurrentUser, "HKCU"), (Registry.LocalMachine, "HKLM") })
+        {
+            foreach (var rel in roots)
+            {
+                var fullRel = @"Software\Classes\" + rel;
+                using var k = hive.OpenSubKey(fullRel);
+                if (k == null) continue;
+                foreach (var handler in k.GetSubKeyNames())
+                {
+                    using var hk = k.OpenSubKey(handler);
+                    var clsid = (hk?.GetValue(null)?.ToString() ?? handler).Trim();
+                    if (!clsid.StartsWith("{") || !clsid.EndsWith("}")) continue;
+                    var dllPath = ResolveClsidInproc(hive, clsid) ?? ResolveClsidInproc(Registry.ClassesRoot, clsid);
+                    if (string.IsNullOrWhiteSpace(dllPath)) continue;
+                    var expanded = Environment.ExpandEnvironmentVariables(dllPath!.Trim('"'));
+                    if (_wl.IsPathExcluded(expanded) || WhitelistManager.IsKnownDevToolPath(expanded)) continue;
+                    if (!RiskyMarkers.Any(expanded.ToLowerInvariant().Contains) || !File.Exists(expanded)) continue;
+                    var (valid, _) = SignatureVerifier.Verify(expanded);
+                    if (!valid)
+                        yield return new(DetectionKind.Persistence, Severity.Suspicious, "Persistence.ShellExt.UnsignedUserDir", $@"{hiveName}\{fullRel}\{handler}", $"{clsid} -> {expanded}");
+                }
+            }
+        }
+    }
+
+    private static string? ResolveClsidInproc(RegistryKey root, string clsid)
+    {
+        var prefix = root == Registry.ClassesRoot ? $@"CLSID\{clsid}\InprocServer32" : $@"Software\Classes\CLSID\{clsid}\InprocServer32";
+        using var k = root.OpenSubKey(prefix);
+        return k?.GetValue(null)?.ToString();
+    }
+
+    private bool IsSuspiciousCommand(string cmd)
+    {
+        var lower = cmd.ToLowerInvariant();
+        if (lower.Contains("powershell") || lower.Contains("cmd.exe") || lower.Contains("mshta") || lower.Contains("wscript") || lower.Contains("cscript"))
+            return true;
+        var exe = ExtractExePath(cmd);
+        if (exe == null || _wl.IsPathExcluded(exe) || WhitelistManager.IsKnownDevToolPath(exe)) return false;
+        if (exe.EndsWith("vsjitdebugger.exe", StringComparison.OrdinalIgnoreCase)) return false;
+        if (!File.Exists(exe)) return RiskyMarkers.Any(lower.Contains);
+        var (valid, signer) = SignatureVerifier.Verify(exe);
+        return !(valid && _wl.IsSignerTrusted(signer));
     }
 
     private Detection? CheckCommand(string cmd, string where)
