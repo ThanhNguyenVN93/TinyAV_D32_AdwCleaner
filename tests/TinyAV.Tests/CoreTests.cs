@@ -916,4 +916,14 @@ public class FallbackAndRemediationTests
         Assert.Contains(health, h => h.Id == "UAC");
         Assert.Contains(health, h => h.Id == "SMBv1");
     }
+
+    [Fact]
+    public void QuarantineManager_ShredFile_DeletesReadOnlyFile()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), "tav_shred_" + Guid.NewGuid().ToString("N") + ".bin");
+        File.WriteAllBytes(tmp, Encoding.UTF8.GetBytes("secret-payload-123456"));
+        File.SetAttributes(tmp, FileAttributes.ReadOnly);
+        TinyAV.Core.Quarantine.QuarantineManager.ShredFile(tmp);
+        Assert.False(File.Exists(tmp));
+    }
 }

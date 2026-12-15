@@ -211,6 +211,9 @@ public sealed class MainForm : Form
         _bar.Style = ProgressBarStyle.Marquee; _tick.Start();
         bool quick = roots == null;
         var targets = quick ? ScanOrchestrator.QuickTargets() : roots!.Select(r => new ScanTarget(r)).ToList();
+        var proc = System.Diagnostics.Process.GetCurrentProcess();
+        var prevPriority = proc.PriorityClass;
+        if (_app.Settings.LowCpuMode) try { proc.PriorityClass = System.Diagnostics.ProcessPriorityClass.BelowNormal; } catch { }
         try
         {
             _found = await Task.Run(() => orch.ScanPaths(targets, quick, quick, _cts.Token));
@@ -233,7 +236,7 @@ public sealed class MainForm : Form
         }
         catch (OperationCanceledException) { TinyAV.Core.AppLog.Warn("Quét bị dừng bởi người dùng"); _status.Text = "Đã dừng quét."; }
         catch (Exception ex) { TinyAV.Core.AppLog.Error("Lỗi khi quét", ex); _status.Text = "Lỗi: " + ex.Message; }
-        finally { _tick.Stop(); _bar.Style = ProgressBarStyle.Continuous; _bar.Value = 0; try { db.Dispose(); } catch (Exception ex) { TinyAV.Core.AppLog.Error("Dispose DB", ex); } _running = null; SetScanning(false); }
+        finally { if (_app.Settings.LowCpuMode) try { proc.PriorityClass = prevPriority; } catch { } _tick.Stop(); _bar.Style = ProgressBarStyle.Continuous; _bar.Value = 0; try { db.Dispose(); } catch (Exception ex) { TinyAV.Core.AppLog.Error("Dispose DB", ex); } _running = null; SetScanning(false); }
     }
 
     private static void OpenLog()
@@ -319,7 +322,7 @@ public sealed class MainForm : Form
         var p = new Panel();
         _quar = UiKit.List(("Phát hiện", 170), ("Đường dẫn gốc", 420), ("Thời gian", 150), ("ID", 60));
         _quar.MultiSelect = false;
-        var qBtns = UiKit.Row(UiKit.Btn("Restore", (_, _) => RestoreSel(), true, 110), UiKit.Btn("Xóa vĩnh viễn", (_, _) => DeleteSel(), false, 130));
+        var qBtns = UiKit.Row(UiKit.Btn("Restore", (_, _) => RestoreSel(), true, 110), UiKit.Btn("Xóa vĩnh viễn", (_, _) => DeleteSel(), false, 130), UiKit.Btn("Shred file…", (_, _) => ShredFileDialog(), false, 120));
         _excl = UiKit.List(("Loại trừ (hỗ trợ * và **)", 600));
         var eBtns = UiKit.Row(UiKit.Btn("Thêm thư mục…", (_, _) => AddExcl(), false, 150), UiKit.Btn("Gỡ", (_, _) => RemoveExcl(), false, 80));
 
@@ -359,6 +362,22 @@ public sealed class MainForm : Form
         var id = SelQuarId(); if (id == null) return;
         if (MessageBox.Show(this, "Xóa vĩnh viễn file này? Không thể khôi phục.", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         _app.Quarantine.DeletePermanently(id); RefreshQuarantine();
+    }
+
+    private void ShredFileDialog()
+    {
+        using var dlg = new OpenFileDialog { Title = "Chọn file cần xóa vĩnh viễn (ghi đè chống khôi phục)", Multiselect = true };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        if (MessageBox.Show(this, $"Ghi đè dữ liệu và XÓA VĨNH VIỄN {dlg.FileNames.Length} file đã chọn?\n(Không thể khôi phục sau khi xóa!)", "File Shredder", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
+        int ok = 0;
+        var errs = new List<string>();
+        foreach (var f in dlg.FileNames)
+        {
+            try { TinyAV.Core.Quarantine.QuarantineManager.ShredFile(f); ok++; }
+            catch (Exception ex) { errs.Add($"{Path.GetFileName(f)}: {ex.Message}"); }
+        }
+        MessageBox.Show(this, $"Đã shred {ok}/{dlg.FileNames.Length} file." + (errs.Count > 0 ? "\n\nLỗi:\n" + string.Join("\n", errs) : ""), "File Shredder");
     }
 
     private void AddExcl()
@@ -523,6 +542,8 @@ public sealed class MainForm : Form
         autoQuarChk.CheckedChanged += (_, _) => { _app.Settings.AutoQuarantineCritical = autoQuarChk.Checked; _app.SaveSettings(); };
         var schedScanChk = new CheckBox { Text = "Lên lịch tự động Quick Scan mỗi 24 giờ (khi chạy ngầm)", AutoSize = true, Checked = _app.Settings.ScheduledScanDaily, Margin = new Padding(0, 6, 0, 0) };
         schedScanChk.CheckedChanged += (_, _) => { _app.Settings.ScheduledScanDaily = schedScanChk.Checked; _app.SaveSettings(); };
+        var lowCpuChk = new CheckBox { Text = "Chế độ quét nhẹ CPU (BelowNormal — tránh giật máy khi làm việc/chơi game)", AutoSize = true, Checked = _app.Settings.LowCpuMode, Margin = new Padding(0, 6, 0, 0) };
+        lowCpuChk.CheckedChanged += (_, _) => { _app.Settings.LowCpuMode = lowCpuChk.Checked; _app.SaveSettings(); };
         var shellChk = new CheckBox { Text = "Thêm 'Quét bằng TinyAV' vào menu chuột phải Windows Explorer", AutoSize = true, Checked = ShellIntegration.IsInstalled(), Margin = new Padding(0, 6, 0, 0) };
         shellChk.CheckedChanged += (_, _) => { if (shellChk.Checked) ShellIntegration.Install(Application.ExecutablePath); else ShellIntegration.Uninstall(); };
         var startupChk = new CheckBox { Text = "Khởi động TinyAV cùng Windows (chạy ngầm ở khay hệ thống)", AutoSize = true, Checked = _app.Settings.StartWithWindows || ShellIntegration.IsStartupEnabled(), Margin = new Padding(0, 6, 0, 0) };
@@ -555,6 +576,7 @@ public sealed class MainForm : Form
             _app.Settings.CanaryGuard = canChk.Checked;
             _app.Settings.AutoQuarantineCritical = autoQuarChk.Checked;
             _app.Settings.ScheduledScanDaily = schedScanChk.Checked;
+            _app.Settings.LowCpuMode = lowCpuChk.Checked;
             _app.Settings.StartWithWindows = startupChk.Checked;
             _app.Settings.CloudVerify = cloudChk.Checked;
             _app.SaveSettings();
@@ -570,7 +592,7 @@ public sealed class MainForm : Form
             new Label { Text = "URL gói DB (.zip):", AutoSize = true, Margin = new Padding(0, 6, 0, 2) }, _urlBox,
             new Label { Text = "SHA-256 gói DB (tùy chọn, khuyến nghị):", AutoSize = true, Margin = new Padding(0, 6, 0, 2) }, _shaBox,
             new Panel { Height = 6, Width = 10 }, updRow, autoUpdChk,
-            Sec("2. Bảo vệ thời gian thực & Hành vi"), _watchChk, note, amsiChk, behChk, canChk, autoQuarChk, schedScanChk,
+            Sec("2. Bảo vệ thời gian thực & Hành vi"), _watchChk, note, amsiChk, behChk, canChk, autoQuarChk, schedScanChk, lowCpuChk,
             Sec("3. Mạng C2 & Tích hợp hệ thống"), netRow, svcRow, shellChk, startupChk,
             Sec("4. Tra hash trên đám mây (chỉ gửi SHA-256)"), cloudRow, cloudChk });
         p.Controls.Add(flow);

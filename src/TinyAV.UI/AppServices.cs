@@ -19,6 +19,7 @@ public sealed class AppSettings
     public bool AutoUpdateDb { get; set; } = true;
     public bool AutoQuarantineCritical { get; set; }
     public bool ScheduledScanDaily { get; set; }
+    public bool LowCpuMode { get; set; }
     public DateTime LastScheduledScanUtc { get; set; } = DateTime.MinValue;
     public string LastAppUpdateSha256 { get; set; } = "";
 }

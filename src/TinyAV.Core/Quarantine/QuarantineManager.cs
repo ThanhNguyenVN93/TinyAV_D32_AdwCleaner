@@ -117,8 +117,42 @@ public sealed class QuarantineManager
         return item.OriginalPath;
     }
 
+    public static void ShredFile(string path)
+    {
+        if (!File.Exists(path)) return;
+        try { File.SetAttributes(path, FileAttributes.Normal); } catch { }
+        try
+        {
+            long len = new FileInfo(path).Length;
+            if (len > 0)
+            {
+                var buf = new byte[Math.Min(len, 65536)];
+                using var rng = RandomNumberGenerator.Create();
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None);
+                // Lượt 1: ghi dữ liệu ngẫu nhiên; Lượt 2: ghi 0
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    fs.Position = 0;
+                    long rem = len;
+                    if (pass == 1) Array.Clear(buf, 0, buf.Length);
+                    while (rem > 0)
+                    {
+                        int chunk = (int)Math.Min(rem, buf.Length);
+                        if (pass == 0) rng.GetBytes(buf, 0, chunk);
+                        fs.Write(buf, 0, chunk);
+                        rem -= chunk;
+                    }
+                    fs.Flush(true);
+                }
+            }
+        }
+        catch { }
+        File.Delete(path);
+    }
+
     public void DeletePermanently(string id)
     {
-        foreach (var f in new[] { QuarPath(id), MetaPath(id) }) if (File.Exists(f)) File.Delete(f);
+        foreach (var f in new[] { QuarPath(id), MetaPath(id) })
+            if (File.Exists(f)) ShredFile(f);
     }
 }
