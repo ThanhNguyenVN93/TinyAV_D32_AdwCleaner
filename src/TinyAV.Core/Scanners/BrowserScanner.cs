@@ -4,7 +4,7 @@ using TinyAV.Core.Models;
 
 namespace TinyAV.Core.Scanners;
 
-/// <summary>Chrome/Edge/Cốc Cốc: extension ID blacklist, Preferences hijacker, policy ép buộc.</summary>
+/// <summary>Chrome/Edge/Cốc Cốc/Brave: extension ID blacklist (thư mục + Registry sideload), đọc tên từ manifest.json, Preferences hijacker, policy ép buộc.</summary>
 public sealed class BrowserScanner
 {
     private readonly AdwIndicators _ind;
@@ -17,10 +17,20 @@ public sealed class BrowserScanner
 
     private static readonly (string Name, string Rel)[] Browsers =
     {
-        ("Chrome", @"Google\Chrome\User Data"), ("Edge", @"Microsoft\Edge\User Data"), ("CocCoc", @"CocCoc\Browser\User Data")
+        ("Chrome", @"Google\Chrome\User Data"),
+        ("Edge", @"Microsoft\Edge\User Data"),
+        ("CocCoc", @"CocCoc\Browser\User Data"),
+        ("Brave", @"BraveSoftware\Brave-Browser\User Data")
     };
     private static readonly string[] PolicyRoots = { @"SOFTWARE\Policies\Google\Chrome", @"SOFTWARE\Policies\Microsoft\Edge" };
     private static readonly string[] BadPolicies = { "ExtensionInstallForcelist", "HomepageLocation", "RestoreOnStartupURLs", "DefaultSearchProviderSearchURL", "ProxySettings" };
+    private static readonly string[] SideloadRoots =
+    {
+        @"Software\Google\Chrome\Extensions",
+        @"Software\WOW6432Node\Google\Chrome\Extensions",
+        @"Software\Microsoft\Edge\Extensions",
+        @"Software\WOW6432Node\Microsoft\Edge\Extensions"
+    };
 
     public IEnumerable<Detection> Scan()
     {
@@ -28,25 +38,10 @@ public sealed class BrowserScanner
         foreach (var (name, rel) in Browsers)
         {
             var root = Path.Combine(local, rel);
-            if (!Directory.Exists(root)) continue;
-            foreach (var profile in Directory.EnumerateDirectories(root).Where(d => Path.GetFileName(d) is "Default" || Path.GetFileName(d).StartsWith("Profile ")))
-            {
-                var ext = Path.Combine(profile, "Extensions");
-                if (Directory.Exists(ext))
-                {
-                    foreach (var dir in Directory.EnumerateDirectories(ext))
-                    {
-                        var id = Path.GetFileName(dir);
-                        if (_extSet.Contains(id))
-                            yield return new(DetectionKind.Browser, Severity.Warning, "PUP.BrowserExtension", dir, $"{name}: extension ID {id} nằm trong blacklist");
-                    }
-                }
-                var pref = Path.Combine(profile, "Preferences");
-                var pd = CheckPreferencesFile(pref, $"{name} ({Path.GetFileName(profile)})");
-                if (pd != null) yield return pd;
-            }
+            foreach (var d in ScanUserDataDir(root, name)) yield return d;
         }
         foreach (var hive in new[] { (Registry.LocalMachine, "HKLM"), (Registry.CurrentUser, "HKCU") })
+        {
             foreach (var pr in PolicyRoots)
             {
                 using var k = hive.Item1.OpenSubKey(pr);
@@ -54,6 +49,92 @@ public sealed class BrowserScanner
                 foreach (var v in k.GetValueNames().Concat(k.GetSubKeyNames()).Where(n => BadPolicies.Contains(n, StringComparer.OrdinalIgnoreCase)))
                     yield return new(DetectionKind.Browser, Severity.Suspicious, "Browser.ForcedPolicy", $@"{hive.Item2}\{pr}\{v}", "Policy trình duyệt bị ép (kiểm tra máy không thuộc Domain/MDM)");
             }
+            foreach (var sr in SideloadRoots)
+            {
+                using var k = hive.Item1.OpenSubKey(sr);
+                if (k == null) continue;
+                foreach (var id in k.GetSubKeyNames())
+                {
+                    if (_extSet.Contains(id))
+                        yield return new(DetectionKind.Browser, Severity.Warning, "PUP.BrowserExtension.Reg", $@"{hive.Item2}\{sr}\{id}", "Registry sideload extension nằm trong blacklist");
+                }
+            }
+        }
+    }
+
+    public IEnumerable<Detection> ScanUserDataDir(string userDataRoot, string browserName)
+    {
+        if (!Directory.Exists(userDataRoot)) yield break;
+        foreach (var profile in Directory.EnumerateDirectories(userDataRoot).Where(d => Path.GetFileName(d) is "Default" || Path.GetFileName(d).StartsWith("Profile ")))
+        {
+            var ext = Path.Combine(profile, "Extensions");
+            if (Directory.Exists(ext))
+            {
+                foreach (var dir in Directory.EnumerateDirectories(ext))
+                {
+                    var id = Path.GetFileName(dir);
+                    if (_extSet.Contains(id))
+                    {
+                        var extName = ReadExtensionName(dir);
+                        var label = string.IsNullOrEmpty(extName) ? id : $"\"{extName}\" ({id})";
+                        yield return new(DetectionKind.Browser, Severity.Warning, "PUP.BrowserExtension", dir, $"{browserName}: extension {label} nằm trong blacklist");
+                    }
+                }
+            }
+            var pref = Path.Combine(profile, "Preferences");
+            var pd = CheckPreferencesFile(pref, $"{browserName} ({Path.GetFileName(profile)})");
+            if (pd != null) yield return pd;
+        }
+    }
+
+    public static string? ReadExtensionName(string extDir)
+    {
+        try
+        {
+            if (!Directory.Exists(extDir)) return null;
+            foreach (var verDir in Directory.EnumerateDirectories(extDir).OrderByDescending(d => d))
+            {
+                var manifest = Path.Combine(verDir, "manifest.json");
+                if (!File.Exists(manifest)) continue;
+                using var doc = JsonDocument.Parse(File.ReadAllText(manifest));
+                if (!doc.RootElement.TryGetProperty("name", out var n) || n.ValueKind != JsonValueKind.String) continue;
+                var raw = n.GetString()?.Trim();
+                if (string.IsNullOrEmpty(raw)) continue;
+                if (raw!.StartsWith("__MSG_", StringComparison.Ordinal) && raw.EndsWith("__", StringComparison.Ordinal))
+                {
+                    var msgKey = raw.Substring(6, raw.Length - 8);
+                    var resolved = ResolveLocaleMessage(verDir, msgKey);
+                    if (!string.IsNullOrEmpty(resolved)) return resolved;
+                }
+                return raw;
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static string? ResolveLocaleMessage(string verDir, string msgKey)
+    {
+        var localesDir = Path.Combine(verDir, "_locales");
+        if (!Directory.Exists(localesDir)) return null;
+        var candidates = new[] { Path.Combine(localesDir, "en", "messages.json"), Path.Combine(localesDir, "en_US", "messages.json") }
+            .Concat(Directory.EnumerateDirectories(localesDir).Select(d => Path.Combine(d, "messages.json")));
+        foreach (var f in candidates)
+        {
+            if (!File.Exists(f)) continue;
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(f));
+                foreach (var prop in doc.RootElement.EnumerateObject())
+                {
+                    if (!prop.Name.Equals(msgKey, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (prop.Value.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String)
+                        return m.GetString()?.Trim();
+                }
+            }
+            catch { }
+        }
+        return null;
     }
 
     public Detection? CheckPreferencesFile(string prefPath, string label)

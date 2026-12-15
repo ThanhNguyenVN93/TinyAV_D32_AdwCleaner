@@ -325,7 +325,7 @@ public static class DbBuilder
                     var text = Encoding.UTF8.GetString(Download(eu));
                     foreach (var raw in text.Split('\n'))
                     {
-                        var token = raw.Split('#')[0].Trim().ToLowerInvariant();
+                        var token = raw.Split('#', ',', ';', '\t')[0].Trim().Trim('"').ToLowerInvariant();
                         if (ExtIdRegex.IsMatch(token) && existingExt.Add(token))
                             ind.BrowserExtensions.Add(token);
                     }

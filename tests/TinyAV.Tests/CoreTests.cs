@@ -545,4 +545,28 @@ public class FallbackAndRemediationTests
         }
         finally { try { Directory.Delete(root, true); } catch { } }
     }
+
+    [Fact]
+    public void BrowserScanner_ReadsExtensionName_And_HandlesSideloadReg()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "tav_ext_" + Guid.NewGuid().ToString("N"));
+        var id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        var verDir = Path.Combine(root, "Default", "Extensions", id, "1.0.0_0");
+        var locDir = Path.Combine(verDir, "_locales", "en");
+        Directory.CreateDirectory(locDir);
+        File.WriteAllText(Path.Combine(verDir, "manifest.json"), """{ "name": "__MSG_appName__", "version": "1.0" }""");
+        File.WriteAllText(Path.Combine(locDir, "messages.json"), """{ "appName": { "message": "Shady Free VPN" } }""");
+        try
+        {
+            var ind = AdwIndicators.Load(null);
+            ind.BrowserExtensions.Add(id);
+            var bs = new BrowserScanner(ind);
+            var hits = bs.ScanUserDataDir(root, "Chrome").ToList();
+            Assert.Single(hits);
+            Assert.Equal("PUP.BrowserExtension", hits[0].Name);
+            Assert.Contains("Shady Free VPN", hits[0].Detail);
+            Assert.True(Remediator.CanHandle(new TinyAV.Core.Models.Detection(TinyAV.Core.Models.DetectionKind.Browser, TinyAV.Core.Models.Severity.Warning, "PUP.BrowserExtension.Reg", $@"HKCU\Software\Google\Chrome\Extensions\{id}")));
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
 }

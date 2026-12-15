@@ -15,7 +15,7 @@ public sealed class Remediator
     public static bool CanHandle(Detection d) =>
         (d.Kind == DetectionKind.Persistence &&
          (d.Name.StartsWith("Persistence.Run.") || d.Name == "PUP.BlockedSigner" || d.Name == "PUP.BlockedSigner.Service" || d.Name == "Persistence.Service.UnsignedUserDir" || d.Name.StartsWith("Persistence.Winlogon.") || d.Name.StartsWith("Persistence.WMI.") || d.Name == "Persistence.Task.UserDir" || d.Name == "PUP.KnownRegistry"))
-        || (d.Kind == DetectionKind.Browser && (d.Name == "Browser.ForcedPolicy" || d.Name == "PUP.BrowserExtension" || d.Name == "Browser.HijackedPref"));
+        || (d.Kind == DetectionKind.Browser && (d.Name == "Browser.ForcedPolicy" || d.Name == "PUP.BrowserExtension" || d.Name == "PUP.BrowserExtension.Reg" || d.Name == "Browser.HijackedPref"));
 
     public RemediationResult Fix(Detection d)
     {
@@ -32,7 +32,7 @@ public sealed class Remediator
                 return FixScheduledTask(d.Target);
             if (d.Name == "Persistence.Service.UnsignedUserDir" || d.Name == "PUP.BlockedSigner.Service")
                 return FixService(d.Target);
-            if (d.Name == "Browser.ForcedPolicy")
+            if (d.Name == "Browser.ForcedPolicy" || d.Name == "PUP.BrowserExtension.Reg")
                 return FixBrowserPolicy(d.Target);
             if (d.Name == "PUP.BrowserExtension")
                 return FixBrowserExtension(d.Target);
