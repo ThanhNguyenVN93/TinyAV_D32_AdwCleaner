@@ -525,13 +525,29 @@ public sealed class MainForm : Form
         }, false, 130);
         cloudChk.CheckedChanged += (_, _) => { _app.Settings.CloudVerify = cloudChk.Checked; _app.SaveSettings(); };
         var cloudRow = UiKit.Row(new Label { Text = "Dịch vụ:", AutoSize = true, Margin = new Padding(0, 6, 4, 0) }, provBox, new Label { Text = "API key:", AutoSize = true, Margin = new Padding(12, 6, 4, 0) }, keyBox, saveKey);
-        static Label Sec(string t) => new() { Text = t, Font = new Font("Segoe UI", 10.5f, FontStyle.Bold), ForeColor = UiKit.Accent, AutoSize = true, Margin = new Padding(0, 14, 0, 4) };
+        static Label Sec(string t) => new() { Text = t, UseMnemonic = false, Font = new Font("Segoe UI", 10.5f, FontStyle.Bold), ForeColor = UiKit.Accent, AutoSize = true, Margin = new Padding(0, 14, 0, 4) };
+        var saveAllBtn = UiKit.Btn("Lưu cài đặt", (_, _) =>
+        {
+            _app.Settings.UpdateUrl = _urlBox.Text.Trim();
+            _app.Settings.UpdateSha256 = _shaBox.Text.Trim();
+            _app.Settings.AutoUpdateDb = autoUpdChk.Checked;
+            _app.Settings.WatcherEnabled = _watchChk.Checked;
+            _app.Settings.AmsiFallback = amsiChk.Checked;
+            _app.Settings.BehaviorMonitor = behChk.Checked;
+            _app.Settings.CanaryGuard = canChk.Checked;
+            _app.Settings.StartWithWindows = startupChk.Checked;
+            _app.Settings.CloudVerify = cloudChk.Checked;
+            _app.SaveSettings();
+            UpdateGuardBadge();
+            MessageBox.Show(this, "Đã lưu toàn bộ cài đặt.", "TinyAV");
+        }, true, 140);
+        var updRow = UiKit.Row(upd, saveAllBtn);
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(0, 0, 12, 16) };
         flow.Controls.AddRange(new Control[] { UiKit.Title("Cài đặt && Cơ sở dữ liệu"),
             Sec("1. Cơ sở dữ liệu"), _dbLabel,
             new Label { Text = "URL gói DB (.zip):", AutoSize = true, Margin = new Padding(0, 6, 0, 2) }, _urlBox,
             new Label { Text = "SHA-256 gói DB (tùy chọn, khuyến nghị):", AutoSize = true, Margin = new Padding(0, 6, 0, 2) }, _shaBox,
-            new Panel { Height = 6, Width = 10 }, upd, autoUpdChk,
+            new Panel { Height = 6, Width = 10 }, updRow, autoUpdChk,
             Sec("2. Bảo vệ thời gian thực & Hành vi"), _watchChk, note, amsiChk, behChk, canChk,
             Sec("3. Mạng C2 & Tích hợp hệ thống"), netRow, svcRow, shellChk, startupChk,
             Sec("4. Tra hash trên đám mây (chỉ gửi SHA-256)"), cloudRow, cloudChk });
