@@ -8,7 +8,12 @@ namespace TinyAV.Core.Scanners;
 public sealed class BrowserScanner
 {
     private readonly AdwIndicators _ind;
-    public BrowserScanner(AdwIndicators ind) => _ind = ind;
+    private readonly HashSet<string> _extSet;
+    public BrowserScanner(AdwIndicators ind)
+    {
+        _ind = ind;
+        _extSet = new HashSet<string>(ind.BrowserExtensions, StringComparer.OrdinalIgnoreCase);
+    }
 
     private static readonly (string Name, string Rel)[] Browsers =
     {
@@ -32,7 +37,7 @@ public sealed class BrowserScanner
                     foreach (var dir in Directory.EnumerateDirectories(ext))
                     {
                         var id = Path.GetFileName(dir);
-                        if (_ind.BrowserExtensions.Contains(id, StringComparer.OrdinalIgnoreCase))
+                        if (_extSet.Contains(id))
                             yield return new(DetectionKind.Browser, Severity.Warning, "PUP.BrowserExtension", dir, $"{name}: extension ID {id} nằm trong blacklist");
                     }
                 }

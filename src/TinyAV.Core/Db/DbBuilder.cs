@@ -28,6 +28,8 @@ public sealed class DbBuildOptions
     public string? ValidateDir { get; set; }       // thư mục file sạch để loại rule báo nhầm
     public int ValidateMax { get; set; } = 3000;
     public string? IndicatorsSource { get; set; }  // file/URL JSON cùng schema adw_indicators.json, gộp thêm vào danh sách built-in
+    public bool ExtChromeMalIds { get; set; }      // tải danh sách malicious extension IDs từ chrome-mal-ids
+    public string? ExtUrl { get; set; }            // URL txt chứa extension ID (mỗi dòng 1 ID 32 ký tự a-p)
     public bool Zip { get; set; }
 }
 
@@ -37,6 +39,8 @@ public static class DbBuilder
     public const string BazaarApi = "https://mb-api.abuse.ch/api/v1/";
     public const string YaraUrl = "https://github.com/Neo23x0/signature-base/archive/refs/heads/master.zip";
     public const string YaraForgeCoreUrl = "https://github.com/YARAHQ/yara-forge/releases/latest/download/yara-forge-rules-core.zip";
+    public const string ChromeMalIdsUrl = "https://raw.githubusercontent.com/The-Privacy-Commons-Institute/chrome-mal-ids/master/data/current-list.txt";
+    private static readonly Regex ExtIdRegex = new("^[a-p]{32}$", RegexOptions.Compiled);
     public static readonly (string Name, string Url)[] ExtraYara =
     {
         ("Yara-Rules", "https://github.com/Yara-Rules/rules/archive/refs/heads/master.zip"),
@@ -305,9 +309,31 @@ public static class DbBuilder
             var json = o.IndicatorsSource.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? Encoding.UTF8.GetString(Download(o.IndicatorsSource)) : File.ReadAllText(o.IndicatorsSource);
             var extra = System.Text.Json.JsonSerializer.Deserialize<AdwIndicators>(json) ?? new();
             void Add(List<string> to, List<string> from) { foreach (var i in from) if (!to.Contains(i, StringComparer.OrdinalIgnoreCase)) to.Add(i); }
-            Add(ind.Paths, extra.Paths); Add(ind.RegistryKeys, extra.RegistryKeys); Add(ind.BrowserExtensions, extra.BrowserExtensions); Add(ind.BlockedSigners, extra.BlockedSigners);
+            Add(ind.Paths, extra.Paths); Add(ind.RegistryKeys, extra.RegistryKeys); Add(ind.BrowserExtensions, extra.BrowserExtensions); Add(ind.BlockedSigners, extra.BlockedSigners); Add(ind.HijackerDomains, extra.HijackerDomains);
         }
-        ind.Version = BuiltinIndicators.Version + (o.IndicatorsSource != null ? "+ext" : "");
+        var extUrls = new List<string>();
+        if (o.ExtChromeMalIds) extUrls.Add(ChromeMalIdsUrl);
+        if (!string.IsNullOrWhiteSpace(o.ExtUrl)) extUrls.Add(o.ExtUrl!);
+        if (extUrls.Count > 0)
+        {
+            var existingExt = new HashSet<string>(ind.BrowserExtensions, StringComparer.OrdinalIgnoreCase);
+            foreach (var eu in extUrls)
+            {
+                log("Tải malicious extension IDs: " + eu);
+                try
+                {
+                    var text = Encoding.UTF8.GetString(Download(eu));
+                    foreach (var raw in text.Split('\n'))
+                    {
+                        var token = raw.Split('#')[0].Trim().ToLowerInvariant();
+                        if (ExtIdRegex.IsMatch(token) && existingExt.Add(token))
+                            ind.BrowserExtensions.Add(token);
+                    }
+                }
+                catch (Exception ex) when (ex is WebException or InvalidDataException) { log($"  BỎ QUA nguồn extension {eu}: {ex.Message}"); }
+            }
+        }
+        ind.Version = BuiltinIndicators.Version + (o.IndicatorsSource != null || extUrls.Count > 0 ? "+ext" : "");
         File.WriteAllText(indp, System.Text.Json.JsonSerializer.Serialize(ind, new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }), new UTF8Encoding(false));
         log($"Indicators: {ind.Paths.Count} đường dẫn, {ind.RegistryKeys.Count} khóa registry, {ind.BrowserExtensions.Count} extension, {ind.BlockedSigners.Count} signer.");
         var names = new List<string> { "threat_hashes.sqlite", "bloom.bin", "adw_indicators.json" };

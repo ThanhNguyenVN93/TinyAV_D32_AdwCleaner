@@ -26,7 +26,7 @@ TinyAV CLI (tinyav-cli.exe)
   tinyav-cli repair usb <drive>         Hiện file ẩn, cách ly autorun.inf
   tinyav-cli repair unlock|folder|winlogon|hosts|proxy|policies
   tinyav-cli db-build [--out db] [--yara] [--yara-forge] [--yara-extra] [--yara-url zip]... [--yara-dir D] [--validate-dir D] [--zip] [--input hashes.txt] [--no-bazaar]
-                      [--limit N] [--auth-key K] [--url txt] [--indicators file|url] [--selector time|100] [--clam] [--clam-hsb F] [--clam-cvd a.cvd,b.cvd]   Tạo DB (thay db_builder.py)
+                      [--limit N] [--auth-key K] [--url txt] [--indicators file|url] [--ext-chrome-mal-ids] [--ext-url txt] [--selector time|100] [--clam] [--clam-hsb F] [--clam-cvd a.cvd,b.cvd]   Tạo DB (thay db_builder.py)
   tinyav-cli cloud key <vt|md|otip> <API key> | provider <vt|md|otip> | lookup <sha256|file> | status
   tinyav-cli scan ... [--cloud] [--no-amsi]   Xác minh cloud (SHA-256) / tắt fallback AMSI
   tinyav-cli yara-check <rules.yar>      Đếm rule load được / bị bỏ qua
@@ -105,6 +105,8 @@ switch (pos[0])
         };
         o.YaraExtra = args.Contains("--yara-extra");
         o.YaraForge = args.Contains("--yara-forge");
+        o.ExtChromeMalIds = args.Contains("--ext-chrome-mal-ids");
+        o.ExtUrl = Opt("--ext-url");
         for (int i = 0; i + 1 < args.Length; i++) if (args[i] == "--yara-url") o.YaraUrls.Add(args[i + 1]);
         if (Opt("--selector") is string sel) o.BazaarSelector = sel;
         if (int.TryParse(Opt("--limit"), out var lim)) o.Limit = lim;
