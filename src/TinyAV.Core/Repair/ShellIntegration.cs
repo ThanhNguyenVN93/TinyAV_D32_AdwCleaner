@@ -35,17 +35,52 @@ public static class ShellIntegration
 
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunVal = "TinyAV";
+    private const string TaskName = "TinyAV_AutoStart";
 
     public static bool IsStartupEnabled()
     {
-        using var k = Registry.CurrentUser.OpenSubKey(RunKey);
-        return k?.GetValue(RunVal) != null;
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(RunKey);
+            if (k?.GetValue(RunVal) != null) return true;
+        }
+        catch { }
+        return RunSchtasks($"/Query /TN \"{TaskName}\"") == 0;
     }
 
+    /// <summary>Bật khởi động cùng Windows (ưu tiên HKCU Run, fallback sang Scheduled Task ONLOGON nếu Registry bị chặn).</summary>
     public static void SetStartup(string exePath, bool enable)
     {
-        using var k = Registry.CurrentUser.CreateSubKey(RunKey, true);
-        if (enable) k.SetValue(RunVal, $"\"{Path.GetFullPath(exePath)}\" --tray");
-        else k.DeleteValue(RunVal, false);
+        var cmd = $"\"{Path.GetFullPath(exePath)}\" --tray";
+        if (!enable)
+        {
+            try { using var k = Registry.CurrentUser.OpenSubKey(RunKey, true); k?.DeleteValue(RunVal, false); } catch { }
+            RunSchtasks($"/Delete /TN \"{TaskName}\" /F");
+            return;
+        }
+
+        bool regOk = false;
+        try
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(RunKey, true);
+            k.SetValue(RunVal, cmd);
+            regOk = k.GetValue(RunVal)?.ToString() == cmd;
+        }
+        catch { }
+
+        if (!regOk)
+            RunSchtasks($"/Create /TN \"{TaskName}\" /TR \"{cmd.Replace("\"", "\\\"")}\" /SC ONLOGON /F");
+    }
+
+    private static int RunSchtasks(string args)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("schtasks.exe", args)
+            { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
+            p?.WaitForExit(10000);
+            return p?.ExitCode ?? -1;
+        }
+        catch { return -1; }
     }
 }

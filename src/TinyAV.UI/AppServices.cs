@@ -15,6 +15,7 @@ public sealed class AppSettings
     public bool AmsiFallback { get; set; } = true;
     public bool BehaviorMonitor { get; set; }
     public bool CanaryGuard { get; set; }
+    public bool StartWithWindows { get; set; }
 }
 
 /// <summary>Portable: mọi dữ liệu (db/, Quarantine/, whitelist.json, settings.json) nằm cạnh exe.</summary>

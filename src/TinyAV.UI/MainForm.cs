@@ -98,6 +98,7 @@ public sealed class MainForm : Form
             if (_app.Settings.WatcherEnabled) _watchChk.Checked = true;
             if (_app.Settings.BehaviorMonitor) _behavior.Start();
             if (_app.Settings.CanaryGuard) _canary.Start();
+            if (_app.Settings.StartWithWindows) ShellIntegration.SetStartup(Application.ExecutablePath, true); // tự khôi phục/cập nhật đường dẫn nếu di chuyển thư mục portable
             UpdateGuardBadge();
         };
         if (startInTray)
@@ -466,8 +467,8 @@ public sealed class MainForm : Form
         canChk.CheckedChanged += (_, _) => { _app.Settings.CanaryGuard = canChk.Checked; _app.SaveSettings(); if (canChk.Checked) _canary.Start(); else _canary.Stop(); UpdateGuardBadge(); };
         var shellChk = new CheckBox { Text = "Thêm 'Quét bằng TinyAV' vào menu chuột phải Windows Explorer", AutoSize = true, Checked = ShellIntegration.IsInstalled(), Margin = new Padding(0, 6, 0, 0) };
         shellChk.CheckedChanged += (_, _) => { if (shellChk.Checked) ShellIntegration.Install(Application.ExecutablePath); else ShellIntegration.Uninstall(); };
-        var startupChk = new CheckBox { Text = "Khởi động TinyAV cùng Windows (chạy ngầm ở khay hệ thống)", AutoSize = true, Checked = ShellIntegration.IsStartupEnabled(), Margin = new Padding(0, 6, 0, 0) };
-        startupChk.CheckedChanged += (_, _) => ShellIntegration.SetStartup(Application.ExecutablePath, startupChk.Checked);
+        var startupChk = new CheckBox { Text = "Khởi động TinyAV cùng Windows (chạy ngầm ở khay hệ thống)", AutoSize = true, Checked = _app.Settings.StartWithWindows || ShellIntegration.IsStartupEnabled(), Margin = new Padding(0, 6, 0, 0) };
+        startupChk.CheckedChanged += (_, _) => { _app.Settings.StartWithWindows = startupChk.Checked; _app.SaveSettings(); ShellIntegration.SetStartup(Application.ExecutablePath, startupChk.Checked); };
         var netBtn = UiKit.Btn("Cập nhật & Chặn C2 Firewall", async (_, _) => await UpdateAndBlockC2(), false, 230);
         var netUnblockBtn = UiKit.Btn("Gỡ chặn C2 Firewall", (_, _) => { TinyAV.Core.Network.NetworkGuard.RemoveFirewallBlock(); MessageBox.Show(this, "Đã gỡ các rule TinyAV-Block-C2.", "Network Guard"); }, false, 175);
         var netRow = UiKit.Row(netBtn, netUnblockBtn);
