@@ -15,7 +15,7 @@ public sealed class Remediator
     public static bool CanHandle(Detection d) =>
         (d.Kind == DetectionKind.Persistence &&
          (d.Name.StartsWith("Persistence.Run.") || d.Name == "PUP.BlockedSigner" || d.Name == "PUP.BlockedSigner.Service" || d.Name == "Persistence.Service.UnsignedUserDir" || d.Name.StartsWith("Persistence.Winlogon.") || d.Name.StartsWith("Persistence.WMI.") || d.Name == "Persistence.Task.UserDir" || d.Name == "PUP.KnownRegistry"))
-        || (d.Kind == DetectionKind.Browser && (d.Name == "Browser.ForcedPolicy" || d.Name == "PUP.BrowserExtension" || d.Name == "PUP.BrowserExtension.Reg" || d.Name == "Browser.HijackedPref"));
+        || (d.Kind == DetectionKind.Browser && (d.Name == "Browser.ForcedPolicy" || d.Name == "PUP.BrowserExtension" || d.Name == "PUP.BrowserExtension.Reg" || d.Name == "Browser.SuspiciousSideloadExt" || d.Name == "Browser.RiskyThirdPartyExt" || d.Name == "Browser.HijackedPref" || d.Name == "Browser.FirefoxHijackedPref"));
 
     public RemediationResult Fix(Detection d)
     {
@@ -32,12 +32,14 @@ public sealed class Remediator
                 return FixScheduledTask(d.Target);
             if (d.Name == "Persistence.Service.UnsignedUserDir" || d.Name == "PUP.BlockedSigner.Service")
                 return FixService(d.Target);
-            if (d.Name == "Browser.ForcedPolicy" || d.Name == "PUP.BrowserExtension.Reg")
+            if (d.Name == "Browser.ForcedPolicy" || d.Name == "PUP.BrowserExtension.Reg" || d.Name == "Browser.SuspiciousSideloadExt")
                 return FixBrowserPolicy(d.Target);
-            if (d.Name == "PUP.BrowserExtension")
+            if (d.Name == "PUP.BrowserExtension" || d.Name == "Browser.RiskyThirdPartyExt")
                 return FixBrowserExtension(d.Target);
             if (d.Name == "Browser.HijackedPref")
                 return FixBrowserPreferences(d.Target);
+            if (d.Name == "Browser.FirefoxHijackedPref")
+                return FixFirefoxPrefs(d.Target);
             if (d.Name == "PUP.KnownRegistry")
                 return new(false, "Khóa registry PUP: kiểm tra thủ công (tab Cứu hộ → Browser Policies nếu là policy)");
 
@@ -148,6 +150,22 @@ public sealed class Remediator
         }
         File.WriteAllText(prefPath, node.ToJsonString());
         return new(true, "Đã dọn hijacker khỏi Preferences (có backup)");
+    }
+
+    private RemediationResult FixFirefoxPrefs(string prefsJsPath)
+    {
+        if (!File.Exists(prefsJsPath)) return new(false, "Không tìm thấy prefs.js");
+        File.Copy(prefsJsPath, Path.Combine(_backupDir, $"ffprefs_{DateTime.Now:yyyyMMdd_HHmmss}_prefs.js"), true);
+        var scanner = new BrowserScanner(AdwIndicators.Load(null));
+        var kept = File.ReadAllLines(prefsJsPath).Where(line =>
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(line, "user_pref\\(\"([^\"]+)\",\\s*\"([^\"]+)\"\\)");
+            if (!m.Success) return true;
+            var k = m.Groups[1].Value;
+            return !((k == "browser.startup.homepage" || k == "browser.newtab.url") && scanner.MatchHijacker(m.Groups[2].Value) != null);
+        }).ToArray();
+        File.WriteAllLines(prefsJsPath, kept);
+        return new(true, "Đã dọn hijacker khỏi Firefox prefs.js (có backup)");
     }
 
     private RemediationResult FixBrowserExtension(string extDir)

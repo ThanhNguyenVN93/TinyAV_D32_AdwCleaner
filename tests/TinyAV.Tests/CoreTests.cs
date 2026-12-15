@@ -569,4 +569,35 @@ public class FallbackAndRemediationTests
         }
         finally { try { Directory.Delete(root, true); } catch { } }
     }
+
+    [Fact]
+    public void BrowserScanner_Detects_RiskyThirdPartyExt_And_FirefoxHijack()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "tav_ff_" + Guid.NewGuid().ToString("N"));
+        var extDir = Path.Combine(root, "chrome", "Default", "Extensions", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "1.0_0");
+        var ffProf = Path.Combine(root, "ff", "abc.default");
+        var bkDir = Path.Combine(root, "bk");
+        Directory.CreateDirectory(extDir);
+        Directory.CreateDirectory(ffProf);
+        File.WriteAllText(Path.Combine(extDir, "manifest.json"),
+            """{ "name": "WeirdUpdater", "update_url": "https://evil-cdn.example/update.xml", "permissions": ["cookies", "<all_urls>"] }""");
+        var prefsJs = Path.Combine(ffProf, "prefs.js");
+        File.WriteAllText(prefsJs, "user_pref(\"browser.startup.homepage\", \"https://trovi.com/\");\nuser_pref(\"browser.theme\", \"dark\");\n");
+        try
+        {
+            var bs = new BrowserScanner(AdwIndicators.Load(null));
+            var cHits = bs.ScanUserDataDir(Path.Combine(root, "chrome"), "Chrome").ToList();
+            Assert.Contains(cHits, d => d.Name == "Browser.RiskyThirdPartyExt" && (d.Detail?.Contains("WeirdUpdater") ?? false));
+
+            var fHits = bs.ScanFirefoxProfiles(Path.Combine(root, "ff")).ToList();
+            Assert.Single(fHits);
+            Assert.Equal("Browser.FirefoxHijackedPref", fHits[0].Name);
+
+            var rr = new Remediator(bkDir).Fix(fHits[0]);
+            Assert.True(rr.Success);
+            Assert.Empty(bs.ScanFirefoxProfiles(Path.Combine(root, "ff")));
+            Assert.Contains("browser.theme", File.ReadAllText(prefsJs));
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
 }
