@@ -1,0 +1,72 @@
+using System.Text.Json;
+using TinyAV.Core.Db;
+using TinyAV.Core.Quarantine;
+using TinyAV.Core.Scanners;
+
+namespace TinyAV.UI;
+
+public sealed class AppSettings
+{
+    public bool WatcherEnabled { get; set; }
+    public string UpdateUrl { get; set; } = "";
+    public string UpdateSha256 { get; set; } = "";
+    public bool CloudVerify { get; set; }
+    public bool AmsiFallback { get; set; } = true;
+}
+
+/// <summary>Portable: mọi dữ liệu (db/, Quarantine/, whitelist.json, settings.json) nằm cạnh exe.</summary>
+public sealed class AppServices
+{
+    public string BaseDir { get; } = AppDomain.CurrentDomain.BaseDirectory;
+    public string DbDir => Path.Combine(BaseDir, "db");
+    public WhitelistManager Whitelist { get; }
+    public QuarantineManager Quarantine { get; }
+    public AppSettings Settings { get; private set; }
+    private string SettingsFile => Path.Combine(BaseDir, "settings.json");
+
+    public AppServices()
+    {
+        Directory.CreateDirectory(DbDir);
+        Whitelist = new WhitelistManager(Path.Combine(BaseDir, "whitelist.json"));
+        Quarantine = new QuarantineManager(Path.Combine(BaseDir, "Quarantine"), Whitelist);
+        Settings = File.Exists(SettingsFile) ? JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsFile)) ?? new() : new();
+    }
+
+    public void SaveSettings() => File.WriteAllText(SettingsFile, JsonSerializer.Serialize(Settings, new JsonSerializerOptions { WriteIndented = true }));
+
+    public AdwIndicators Indicators => AdwIndicators.Load(Path.Combine(DbDir, "adw_indicators.json"));
+
+    private AmsiScanner? _amsi;
+    private AmsiScanner? GetAmsi() => Settings.AmsiFallback ? (_amsi ??= new AmsiScanner(Whitelist)) : null;
+
+    /// <summary>Tạo orchestrator mới (mở DB mới mỗi lần để nhận DB vừa cập nhật). Gọi Dispose trên db sau khi quét.</summary>
+    public (ScanOrchestrator Orch, ThreatDb Db) CreateOrchestrator()
+    {
+        var db = new ThreatDb(Path.Combine(DbDir, "threat_hashes.sqlite"), Path.Combine(DbDir, "bloom.bin"));
+        var ind = Indicators;
+        var orch = new ScanOrchestrator(new HashScanner(db, Whitelist), new HeuristicScanner(Whitelist),
+            new PersistenceScanner(ind, Whitelist), new BrowserScanner(ind), Whitelist, LoadYara(), GetAmsi());
+        string T(string f) { var p = Path.Combine(DbDir, f); return File.Exists(p) ? File.GetLastWriteTimeUtc(p).Ticks.ToString() : "0"; }
+        orch.UseCache(Path.Combine(BaseDir, "scancache.txt"), "v1|" + T("threat_hashes.sqlite") + "|" + T("rules.yar") + "|" + T("adw_indicators.json"));
+        return (orch, db);
+    }
+
+    private YaraScanner? _yara; private DateTime _yaraStamp;
+    private string RulesPath => Path.Combine(DbDir, "rules.yar");
+
+    /// <summary>Nạp rules.yar (cache, tự nạp lại khi file đổi).</summary>
+    public YaraScanner? LoadYara()
+    {
+        if (!File.Exists(RulesPath)) return _yara = null;
+        var stamp = File.GetLastWriteTimeUtc(RulesPath);
+        if (_yara == null || stamp != _yaraStamp) { _yara = YaraScanner.TryLoad(RulesPath, Whitelist); _yaraStamp = stamp; }
+        return _yara;
+    }
+
+    public string DbVersionText()
+    {
+        var sq = Path.Combine(DbDir, "threat_hashes.sqlite");
+        var ver = Indicators.Version;
+        return File.Exists(sq) ? $"DB: {(string.IsNullOrEmpty(ver) ? "?" : ver)} — cập nhật {File.GetLastWriteTime(sq):yyyy-MM-dd HH:mm} — YARA: {(LoadYara()?.RuleCount ?? 0):N0} rule" : "Chưa có DB — bấm Update DB hoặc chạy tinyav-cli db-build";
+    }
+}

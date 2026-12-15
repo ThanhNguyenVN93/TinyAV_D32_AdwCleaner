@@ -1,0 +1,24 @@
+# Build outputs & IDE
+bin/
+obj/
+.vs/
+*.user
+*.suo
+_out_ui/
+_out_cli/
+
+# Portable runtime & generated artifacts
+/dist/
+/db/
+/build/
+/logs/
+/Quarantine/
+scancache.txt
+whitelist.json
+settings.json
+cloud.dat
+*.sqlite
+*.db
+*.cvd
+*.yar
+*.zip

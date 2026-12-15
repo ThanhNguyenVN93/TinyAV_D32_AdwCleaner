@@ -1,0 +1,128 @@
+using System.Diagnostics;
+using TinyAV.Core.Models;
+using TinyAV.Core.Scanners;
+
+namespace TinyAV.Core.Repair;
+
+public sealed record RemediationResult(bool Success, string Message);
+
+/// <summary>Xử lý các phát hiện không phải file thường: Run, Winlogon, WMI, Scheduled Task, Browser Policy/Extension. Luôn backup trước.</summary>
+public sealed class Remediator
+{
+    private readonly string _backupDir;
+    public Remediator(string backupDir) { _backupDir = backupDir; Directory.CreateDirectory(backupDir); }
+
+    public static bool CanHandle(Detection d) =>
+        (d.Kind == DetectionKind.Persistence &&
+         (d.Name.StartsWith("Persistence.Run.") || d.Name == "PUP.BlockedSigner" || d.Name.StartsWith("Persistence.Winlogon.") || d.Name.StartsWith("Persistence.WMI.") || d.Name == "Persistence.Task.UserDir" || d.Name == "PUP.KnownRegistry"))
+        || (d.Kind == DetectionKind.Browser && (d.Name == "Browser.ForcedPolicy" || d.Name == "PUP.BrowserExtension"));
+
+    public RemediationResult Fix(Detection d)
+    {
+        try
+        {
+            if (d.Name.StartsWith("Persistence.WMI."))
+                return WmiScanner.Remove(d.Target) ? new(true, "Đã xóa WMI consumer + binding") : new(false, "Không xóa được WMI (cần Admin)");
+            if (d.Name.StartsWith("Persistence.Winlogon."))
+            {
+                var r = new SystemRepair(_backupDir).FixWinlogon();
+                return new(r.Success, r.Success ? "Đã đặt lại Winlogon" : r.Message);
+            }
+            if (d.Name == "Persistence.Task.UserDir")
+                return FixScheduledTask(d.Target);
+            if (d.Name == "Browser.ForcedPolicy")
+                return FixBrowserPolicy(d.Target);
+            if (d.Name == "PUP.BrowserExtension")
+                return FixBrowserExtension(d.Target);
+            if (d.Name == "PUP.KnownRegistry")
+                return new(false, "Khóa registry PUP: kiểm tra thủ công (tab Cứu hộ → Browser Policies nếu là policy)");
+
+            // Run key: Target = HIVE\Subkey\ValueName
+            var (hive, key, val) = SplitRegistryTarget(d.Target);
+            if (hive == null) return new(false, "Target không hợp lệ");
+            var bk = new RegistryBackup(_backupDir); bk.Record(hive, key, val); bk.Save("run_" + SafeName(val));
+            using var k = RegistryBackup.HiveOf(hive).OpenSubKey(key, true);
+            if (k == null) return new(false, "Không mở được khóa (cần Admin cho HKLM)");
+            k.DeleteValue(val, false);
+            return new(true, $"Đã xóa giá trị Run '{val}' (có backup)");
+        }
+        catch (Exception e) { return new(false, e.Message); }
+    }
+
+    private RemediationResult FixScheduledTask(string taskFilePath)
+    {
+        var tasksRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "Tasks");
+        var full = Path.GetFullPath(taskFilePath);
+        if (File.Exists(full))
+            File.Copy(full, Path.Combine(_backupDir, $"task_{DateTime.Now:yyyyMMdd_HHmmss}_{SafeName(Path.GetFileName(full))}.xml"), true);
+
+        string taskName = full.StartsWith(tasksRoot, StringComparison.OrdinalIgnoreCase)
+            ? "\\" + full.Substring(tasksRoot.Length).TrimStart('\\')
+            : "\\" + Path.GetFileName(full);
+
+        using var p = Process.Start(new ProcessStartInfo("schtasks.exe", $"/Delete /TN \"{taskName}\" /F")
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true
+        });
+        p?.WaitForExit(10000);
+        if (p?.ExitCode == 0)
+            return new(true, $"Đã xóa Scheduled Task '{taskName}' (có backup XML)");
+
+        var err = p?.StandardError.ReadToEnd().Trim() ?? "";
+        return new(false, err.Length == 0 ? "Không xóa được Scheduled Task (cần Admin)" : err);
+    }
+
+    private RemediationResult FixBrowserPolicy(string target)
+    {
+        var (hive, key, name) = SplitRegistryTarget(target);
+        if (hive == null) return new(false, "Policy target không hợp lệ");
+        using var k = RegistryBackup.HiveOf(hive).OpenSubKey(key, true);
+        if (k == null) return new(false, "Không mở được khóa policy (cần Admin cho HKLM)");
+
+        if (k.GetValueNames().Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+            var bk = new RegistryBackup(_backupDir); bk.Record(hive, key, name); bk.Save("policy_" + SafeName(name));
+            k.DeleteValue(name, false);
+            return new(true, $"Đã gỡ Browser Policy '{name}' (có backup)");
+        }
+        if (k.GetSubKeyNames().Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+            using var sub = k.OpenSubKey(name);
+            if (sub != null)
+            {
+                var bk = new RegistryBackup(_backupDir);
+                foreach (var vn in sub.GetValueNames()) bk.Record(hive, key + "\\" + name, vn);
+                bk.Save("policy_" + SafeName(name));
+            }
+            k.DeleteSubKeyTree(name, false);
+            return new(true, $"Đã gỡ nhóm Browser Policy '{name}' (có backup)");
+        }
+        return new(false, "Không tìm thấy policy để gỡ");
+    }
+
+    private RemediationResult FixBrowserExtension(string extDir)
+    {
+        if (!Directory.Exists(extDir)) return new(false, "Thư mục extension không còn tồn tại");
+        var dest = Path.Combine(_backupDir, $"ext_{DateTime.Now:yyyyMMdd_HHmmss}_{SafeName(Path.GetFileName(extDir))}");
+        Directory.Move(extDir, dest);
+        return new(true, $"Đã gỡ & sao lưu extension tại {Path.GetFileName(dest)}");
+    }
+
+    private static (string? Hive, string Key, string Name) SplitRegistryTarget(string target)
+    {
+        var parts = target.Split(new[] { '\\' }, 2);
+        if (parts.Length != 2) return (null, "", "");
+        int cut = parts[1].LastIndexOf('\\');
+        if (cut <= 0) return (null, "", "");
+        return (parts[0], parts[1].Substring(0, cut), parts[1].Substring(cut + 1));
+    }
+
+    private static string SafeName(string s)
+    {
+        foreach (var c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_');
+        return s.Length > 40 ? s.Substring(0, 40) : s;
+    }
+}

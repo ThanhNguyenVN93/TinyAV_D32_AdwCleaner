@@ -1,0 +1,6 @@
+<Project>
+  <!-- .NET Framework không tự đặt native e_sqlite3.dll cạnh exe: copy từ runtimes\win-x64\native -->
+  <Target Name="CopySqliteNative" AfterTargets="Build" Condition="'$(OutputType)' == 'Exe' Or '$(OutputType)' == 'WinExe' Or '$(IsTestProject)' == 'true'">
+    <Copy SourceFiles="$(OutDir)runtimes\win-x64\native\e_sqlite3.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(OutDir)runtimes\win-x64\native\e_sqlite3.dll')" />
+  </Target>
+</Project>

@@ -1,0 +1,65 @@
+name: Build & Publish TinyAV DB
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-db:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Fetch ClamAV CVD via freshclam (best-effort)
+        shell: pwsh
+        run: |
+          choco install clamav -y --no-progress
+          New-Item -ItemType Directory -Force clam_db | Out-Null
+          @"
+          DatabaseDirectory $((Resolve-Path clam_db).Path)
+          DatabaseMirror database.clamav.net
+          "@ | Set-Content freshclam.conf
+          $freshclam = (Get-Command freshclam -ErrorAction SilentlyContinue)?.Source
+          if (-not $freshclam) { $freshclam = "C:\ProgramData\chocolatey\lib\clamav\tools\clamav\freshclam.exe" }
+          if (Test-Path $freshclam) {
+            & $freshclam --config-file=freshclam.conf --stdout || Write-Warning "freshclam failed, continuing without ClamAV CVD"
+          }
+
+      - name: Build tinyav-cli
+        run: dotnet build src\TinyAV.Cli\TinyAV.Cli.csproj -c Release -o cli_out
+
+      - name: Build DB
+        shell: pwsh
+        env:
+          ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
+        run: |
+          $argsList = @("db-build", "--out", "db_out", "--yara-forge", "--yara", "--validate-dir", "C:\Windows\System32", "--zip")
+          $cvds = @("clam_db\main.cvd", "clam_db\daily.cvd") | Where-Object { Test-Path $_ }
+          if ($cvds.Count -gt 0) {
+            $argsList += @("--clam-cvd", ($cvds -join ","))
+          }
+          & .\cli_out\tinyav-cli.exe @argsList
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $builtZip = Get-ChildItem db_out\tinyav_db_v*.zip | Select-Object -First 1
+          New-Item -ItemType Directory -Force release_out | Out-Null
+          Copy-Item $builtZip.FullName release_out\tinyav-db.zip
+          $hash = (Get-FileHash release_out\tinyav-db.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  tinyav-db.zip" | Set-Content release_out\tinyav-db.zip.sha256 -NoNewline
+
+      - name: Publish DB Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: db-latest
+          name: TinyAV DB (Latest)
+          files: |
+            release_out/tinyav-db.zip
+            release_out/tinyav-db.zip.sha256

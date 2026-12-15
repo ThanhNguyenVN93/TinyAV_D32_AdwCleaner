@@ -1,0 +1,477 @@
+using System.Drawing;
+using TinyAV.Core.Models;
+using TinyAV.Core.Repair;
+using TinyAV.Core.Scanners;
+
+namespace TinyAV.UI;
+
+public sealed class MainForm : Form
+{
+    private readonly AppServices _app;
+    private readonly Panel[] _pages = new Panel[4];
+    private readonly Button[] _nav = new Button[4];
+    private readonly Watcher _watcher;
+    private readonly NotifyIcon _tray = new() { Icon = SystemIcons.Shield, Text = "TinyAV" };
+    private readonly List<Detection> _pending = new();
+
+    // Scan page
+    private ListView _results = null!;
+    private Label _status = null!;
+    private ProgressBar _bar = null!;
+    private Button _btnQuick = null!, _btnCustom = null!, _btnUsb = null!, _btnCancel = null!, _btnClean = null!, _btnIgnore = null!;
+    private CancellationTokenSource? _cts;
+    private ScanOrchestrator? _running;
+    private List<Detection> _found = new();
+    private readonly System.Windows.Forms.Timer _tick = new() { Interval = 300 };
+    private string _currentModule = "";
+
+    // Quarantine page
+    private ListView _quar = null!, _excl = null!;
+
+    // Repair page
+    private CheckedListBox _repairChecks = null!;
+    private ComboBox _drives = null!;
+    private TextBox _log = null!;
+
+    // Settings page
+    private Label _dbLabel = null!;
+    private CheckBox _watchChk = null!;
+    private TextBox _urlBox = null!, _shaBox = null!;
+
+    public MainForm(AppServices app)
+    {
+        _app = app;
+        Text = "TinyAV — D32 + AdwCleaner";
+        Size = new Size(1020, 640); MinimumSize = new Size(860, 520);
+        StartPosition = FormStartPosition.CenterScreen; Font = new Font("Segoe UI", 9.5f); BackColor = UiKit.Bg;
+
+        var side = new Panel { Dock = DockStyle.Left, Width = 190, BackColor = UiKit.Side };
+        var brand = new Label { Text = "TinyAV", ForeColor = Color.White, Font = new Font("Segoe UI", 18f, FontStyle.Bold), Dock = DockStyle.Top, Height = 64, TextAlign = ContentAlignment.MiddleCenter };
+        var names = new[] { "🛡  Quét", "📦  Cách ly && Loại trừ", "🔧  Cứu hộ hệ thống", "⚙  Cài đặt && DB" };
+        var navPanel = new Panel { Dock = DockStyle.Fill };
+        for (int i = names.Length - 1; i >= 0; i--)
+        {
+            int idx = i;
+            var b = new Button { Text = names[i], Dock = DockStyle.Top, Height = 50, FlatStyle = FlatStyle.Flat, ForeColor = Color.White, BackColor = UiKit.Side, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(14, 0, 0, 0), Cursor = Cursors.Hand };
+            b.FlatAppearance.BorderSize = 0; b.FlatAppearance.MouseOverBackColor = UiKit.SideHot;
+            b.Click += (_, _) => ShowPage(idx);
+            _nav[i] = b; navPanel.Controls.Add(b);
+        }
+        side.Controls.Add(navPanel); side.Controls.Add(brand);
+
+        var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20) };
+        _pages[0] = BuildScanPage(); _pages[1] = BuildQuarantinePage(); _pages[2] = BuildRepairPage(); _pages[3] = BuildSettingsPage();
+        foreach (var p in _pages) { p.Dock = DockStyle.Fill; host.Controls.Add(p); }
+        Controls.Add(host); Controls.Add(side);
+
+        _tick.Tick += (_, _) => UpdateProgress();
+        _watcher = new Watcher(_app);
+        _watcher.Detected += d => BeginInvoke(new Action(() => OnWatcherDetected(d)));
+        _tray.Visible = true;
+        _tray.BalloonTipClicked += (_, _) => { ShowPage(0); Show(); WindowState = FormWindowState.Normal; Activate(); };
+        _tray.DoubleClick += (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
+
+        ShowPage(0);
+        Load += (_, _) => { if (_app.Settings.WatcherEnabled) { _watchChk.Checked = true; } };
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e) { _watcher.Dispose(); _tray.Visible = false; _tray.Dispose(); base.OnFormClosed(e); }
+
+    public void GoToPage(int i) => ShowPage(i);
+
+    private void ShowPage(int i)
+    {
+        for (int k = 0; k < _pages.Length; k++) { _pages[k].Visible = k == i; _nav[k].BackColor = k == i ? UiKit.Accent : UiKit.Side; }
+        if (i == 1) RefreshQuarantine();
+        if (i == 2) RefreshDrives();
+        if (i == 3) _dbLabel.Text = _app.DbVersionText();
+    }
+
+    // ===================== Page 1: Scan =====================
+    private Panel BuildScanPage()
+    {
+        var p = new Panel();
+        _btnQuick = UiKit.Btn("⚡ Quick Scan", (_, _) => StartScan(null), true, 160, 44);
+        _btnCustom = UiKit.Btn("Custom Scan…", (_, _) => ChooseAndScan(), false, 140, 44);
+        _btnUsb = UiKit.Btn("USB Scan", (_, _) => UsbScan(), false, 120, 44);
+        _btnCancel = UiKit.Btn("Dừng", (_, _) => _cts?.Cancel(), false, 80, 44); _btnCancel.Enabled = false;
+        var btnLog = UiKit.Btn("Xem log", (_, _) => OpenLog(), false, 90, 44);
+        _status = new Label { Text = "Sẵn sàng. Quick Scan kiểm tra Persistence, Browser, thư mục nóng và USB (~15s).", AutoSize = true, Margin = new Padding(0, 6, 0, 6) };
+        _bar = new ProgressBar { Dock = DockStyle.Top, Height = 10, Style = ProgressBarStyle.Continuous };
+        _results = UiKit.List(("Mức độ", 90), ("Phát hiện", 220), ("Đối tượng", 380), ("Chi tiết", 260));
+        _results.CheckBoxes = true;
+        _btnClean = UiKit.Btn("Cách ly mục đã chọn", (_, _) => CleanSelected(), true, 190);
+        _btnIgnore = UiKit.Btn("Bỏ qua (Whitelist)", (_, _) => IgnoreSelected(), false, 170);
+        _btnClean.Enabled = _btnIgnore.Enabled = false;
+        var bottom = UiKit.Row(_btnClean, _btnIgnore); bottom.Dock = DockStyle.Bottom;
+        var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 0, 0, 6) };
+        top.Controls.AddRange(new Control[] { UiKit.Title("Quét hệ thống") });
+        var btns = UiKit.Row(_btnQuick, _btnCustom, _btnUsb, _btnCancel, btnLog);
+        var statusHost = new Panel { Dock = DockStyle.Top, Height = 34 }; statusHost.Controls.Add(_status);
+        // Thứ tự add ngược (Dock): Fill trước, rồi các Top/Bottom
+        p.Controls.Add(_results); p.Controls.Add(bottom);
+        p.Controls.Add(_bar); p.Controls.Add(statusHost); p.Controls.Add(btns); p.Controls.Add(top);
+        return p;
+    }
+
+    private void ChooseAndScan()
+    {
+        using var dlg = new FolderBrowserDialog { Description = "Chọn thư mục/ổ đĩa cần quét" };
+        if (dlg.ShowDialog(this) == DialogResult.OK) StartScan(new[] { dlg.SelectedPath });
+    }
+
+    private void UsbScan()
+    {
+        var drives = ScanOrchestrator.RemovableDrives().ToArray();
+        if (drives.Length == 0) { MessageBox.Show(this, "Không thấy ổ đĩa rời nào.", "USB Scan"); return; }
+        StartScan(drives);
+    }
+
+    private async void StartScan(string[]? roots)
+    {
+        if (_running != null) return;
+        SetScanning(true);
+        _results.Items.Clear(); _found = new();
+        var (orch, db) = _app.CreateOrchestrator();
+        _running = orch; _cts = new CancellationTokenSource();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        TinyAV.Core.AppLog.Info(roots == null ? "Quick Scan bắt đầu" : "Quét bắt đầu: " + string.Join("; ", roots));
+        orch.Progress += s => { _currentModule = s; TinyAV.Core.AppLog.Info("  module/thư mục: " + s); };
+        _bar.Style = ProgressBarStyle.Marquee; _tick.Start();
+        bool quick = roots == null;
+        var targets = quick ? ScanOrchestrator.QuickTargets() : roots!.Select(r => new ScanTarget(r)).ToList();
+        try
+        {
+            _found = await Task.Run(() => orch.ScanPaths(targets, quick, quick, _cts.Token));
+            if (_app.Settings.CloudVerify)
+            {
+                var cv = new TinyAV.Core.Cloud.CloudVerifier(TinyAV.Core.Cloud.CloudKeys.Load(_app.BaseDir), _app.BaseDir);
+                if (cv.Enabled)
+                {
+                    _currentModule = "Xác minh cloud (" + cv.ProviderName + ", chỉ gửi SHA-256)";
+                    var before = _found.Count; var ct = _cts.Token;
+                    _found = await Task.Run(() => cv.Refine(_found, null, ct));
+                    TinyAV.Core.AppLog.Info($"Cloud: {cv.LookupsThisRun} lượt tra, {before} → {_found.Count} phát hiện");
+                }
+            }
+            TinyAV.Core.AppLog.Detections(_found);
+            TinyAV.Core.AppLog.Info($"Hoàn tất: {orch.FilesChecked} file, {sw.Elapsed.TotalSeconds:F1}s, {_found.Count} phát hiện");
+            ShowResults();
+            _status.Text = $"Hoàn tất: {orch.FilesChecked:N0} file trong {sw.Elapsed.TotalSeconds:F1}s — {_found.Count} phát hiện.";
+        }
+        catch (OperationCanceledException) { TinyAV.Core.AppLog.Warn("Quét bị dừng bởi người dùng"); _status.Text = "Đã dừng quét."; }
+        catch (Exception ex) { TinyAV.Core.AppLog.Error("Lỗi khi quét", ex); _status.Text = "Lỗi: " + ex.Message; }
+        finally { _tick.Stop(); _bar.Style = ProgressBarStyle.Continuous; _bar.Value = 0; try { db.Dispose(); } catch (Exception ex) { TinyAV.Core.AppLog.Error("Dispose DB", ex); } _running = null; SetScanning(false); }
+    }
+
+    private static void OpenLog()
+    {
+        var f = TinyAV.Core.AppLog.CurrentFile;
+        if (!File.Exists(f)) { MessageBox.Show("Chưa có log hôm nay.", "TinyAV"); return; }
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(f) { UseShellExecute = true });
+    }
+
+    private void UpdateProgress()
+    {
+        if (_running != null) _status.Text = $"Đang quét: {_currentModule}  —  đã kiểm tra {_running.FilesChecked:N0} file";
+    }
+
+    private void SetScanning(bool on)
+    {
+        _btnQuick.Enabled = _btnCustom.Enabled = _btnUsb.Enabled = !on; _btnCancel.Enabled = on;
+        _btnClean.Enabled = _btnIgnore.Enabled = !on && _found.Count > 0;
+    }
+
+    private void ShowResults()
+    {
+        _results.BeginUpdate();
+        foreach (var d in _found)
+        {
+            var it = new ListViewItem(new[] { d.Severity.ToString(), d.Name, d.Target, d.Detail ?? "" }) { Tag = d,
+                ForeColor = d.Severity == Severity.Critical ? Color.Firebrick : d.Severity == Severity.Warning ? Color.DarkOrange : Color.DimGray };
+            _results.Items.Add(it);
+        }
+        _results.EndUpdate();
+    }
+
+    private IEnumerable<Detection> Checked() => _results.CheckedItems.Cast<ListViewItem>().Select(i => (Detection)i.Tag!);
+
+    private void CleanSelected()
+    {
+        var sel = Checked().ToList();
+        if (sel.Count == 0) { MessageBox.Show(this, "Hãy tick các mục cần cách ly.", "TinyAV"); return; }
+        if (MessageBox.Show(this, $"Cách ly {sel.Count} mục? Có thể Restore trong tab Cách ly.", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        int ok = 0; var skipped = new List<string>();
+        foreach (var d in sel)
+        {
+            if (Remediator.CanHandle(d))
+            {
+                var rr = new Remediator(_app.Quarantine.RegBackupDir).Fix(d);
+                if (rr.Success) { ok++; RemoveRow(d); } else skipped.Add($"{d.Name}: {rr.Message}");
+                continue;
+            }
+            if (!File.Exists(d.Target)) { skipped.Add($"{d.Name}: {d.Target} (Registry/Task/Policy — xử lý thủ công hoặc tab Cứu hộ)"); continue; }
+            try { _app.Quarantine.Quarantine(d.Target, d.Name); ok++; RemoveRow(d); }
+            catch (Exception ex) { skipped.Add($"{d.Target}: {ex.Message}"); }
+        }
+        _status.Text = $"Đã cách ly {ok} mục." + (skipped.Count > 0 ? $" Bỏ qua {skipped.Count}." : "");
+        if (skipped.Count > 0) MessageBox.Show(this, string.Join("\n", skipped.Take(15)), "Không cách ly được", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void IgnoreSelected()
+    {
+        foreach (var d in Checked().ToList())
+        {
+            if (d.Sha256 != null) _app.Whitelist.AddHash(d.Sha256); else if (File.Exists(d.Target)) _app.Whitelist.AddPath(d.Target);
+            RemoveRow(d);
+        }
+    }
+
+    private void RemoveRow(Detection d)
+    {
+        foreach (ListViewItem it in _results.Items) if (ReferenceEquals(it.Tag, d)) { _results.Items.Remove(it); break; }
+    }
+
+    // ===================== Page 2: Quarantine & Exclusions =====================
+    private Panel BuildQuarantinePage()
+    {
+        var p = new Panel();
+        _quar = UiKit.List(("Phát hiện", 170), ("Đường dẫn gốc", 420), ("Thời gian", 150), ("ID", 60));
+        _quar.MultiSelect = false;
+        var qBtns = UiKit.Row(UiKit.Btn("Restore", (_, _) => RestoreSel(), true, 110), UiKit.Btn("Xóa vĩnh viễn", (_, _) => DeleteSel(), false, 130));
+        _excl = UiKit.List(("Loại trừ (hỗ trợ * và **)", 600));
+        var eBtns = UiKit.Row(UiKit.Btn("Thêm thư mục…", (_, _) => AddExcl(), false, 150), UiKit.Btn("Gỡ", (_, _) => RemoveExcl(), false, 80));
+
+        var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 230 };
+        var qHost = new Panel { Dock = DockStyle.Fill }; qHost.Controls.Add(_quar); qHost.Controls.Add(qBtns); qHost.Controls.Add(UiKit.Title("Khu cách ly"));
+        var eHost = new Panel { Dock = DockStyle.Fill }; eHost.Controls.Add(_excl); eHost.Controls.Add(eBtns);
+        var eTitle = new Label { Text = "Whitelist / Exclusions (vd: D:\\code\\**)", Font = new Font("Segoe UI", 11f, FontStyle.Bold), Dock = DockStyle.Top, Height = 28 };
+        eHost.Controls.Add(eTitle); eTitle.BringToFront(); 
+        // Dock order: Fill phải ở dưới cùng của z-order
+        foreach (var h in new[] { qHost, eHost }) { var fill = h.Controls.OfType<ListView>().First(); fill.BringToFront(); }
+        split.Panel1.Controls.Add(qHost); split.Panel2.Controls.Add(eHost);
+        p.Controls.Add(split);
+        return p;
+    }
+
+    private void RefreshQuarantine()
+    {
+        _quar.Items.Clear();
+        foreach (var i in _app.Quarantine.List())
+            _quar.Items.Add(new ListViewItem(new[] { i.DetectionName, i.OriginalPath, i.QuarantinedAt.ToString("yyyy-MM-dd HH:mm"), i.Id.Substring(0, 8) }) { Tag = i.Id });
+        _excl.Items.Clear();
+        foreach (var e in _app.Whitelist.Data.PathExclusions) _excl.Items.Add(new ListViewItem(e));
+    }
+
+    private string? SelQuarId() => _quar.SelectedItems.Count == 0 ? null : (string)_quar.SelectedItems[0].Tag!;
+
+    private void RestoreSel()
+    {
+        var id = SelQuarId(); if (id == null) return;
+        try { var path = _app.Quarantine.Restore(id); MessageBox.Show(this, "Đã khôi phục và thêm vào whitelist:\n" + path, "Restore"); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Restore thất bại", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        RefreshQuarantine();
+    }
+
+    private void DeleteSel()
+    {
+        var id = SelQuarId(); if (id == null) return;
+        if (MessageBox.Show(this, "Xóa vĩnh viễn file này? Không thể khôi phục.", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        _app.Quarantine.DeletePermanently(id); RefreshQuarantine();
+    }
+
+    private void AddExcl()
+    {
+        using var dlg = new FolderBrowserDialog { Description = "Chọn thư mục cần loại trừ (code, tool cá nhân)" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        _app.Whitelist.AddPath(dlg.SelectedPath.TrimEnd('\\') + "\\**"); RefreshQuarantine();
+    }
+
+    private void RemoveExcl()
+    {
+        if (_excl.SelectedItems.Count == 0) return;
+        _app.Whitelist.RemovePath(_excl.SelectedItems[0].Text); RefreshQuarantine();
+    }
+
+    // ===================== Page 3: System Repair =====================
+    private static readonly (string Label, Func<SystemRepair, RepairResult> Run, bool Admin)[] Repairs =
+    {
+        ("Mở khóa Task Manager / Regedit / CMD", r => r.UnlockTools(), false),
+        ("Khôi phục Folder Options & hiện đuôi file", r => r.RestoreFolderOptions(), false),
+        ("Sửa Winlogon (Shell / Userinit)", r => r.FixWinlogon(), true),
+        ("Reset file Hosts (có backup)", r => r.ResetHosts(), true),
+        ("Reset Proxy & Winsock & DNS", r => r.ResetProxy(), true),
+        ("Gỡ Browser Policies ép buộc (máy cá nhân)", r => r.RemoveBrowserPolicies(), true),
+    };
+
+    private Panel BuildRepairPage()
+    {
+        var p = new Panel();
+        _repairChecks = new CheckedListBox { Dock = DockStyle.Top, Height = 150, CheckOnClick = true, BorderStyle = BorderStyle.FixedSingle };
+        foreach (var r in Repairs) _repairChecks.Items.Add(r.Label + (r.Admin ? "  (cần Admin)" : ""));
+        _drives = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
+        var runBtn = UiKit.Btn("Chạy mục đã chọn", (_, _) => RunRepairs(), true, 170);
+        var usbBtn = UiKit.Btn("Hiện file ẩn USB", (_, _) => RunUsb(), false, 160);
+        var rollbackBtn = UiKit.Btn("Rollback Registry…", (_, _) => RollbackRegistry(), false, 165);
+        var adminBtn = UiKit.Btn("Chạy lại với quyền Admin", (_, _) => Elevate(), false, 210);
+        adminBtn.Visible = !Program.IsAdmin();
+        _log = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle };
+        var usbRow = UiKit.Row(new Label { Text = "Ổ đĩa:", AutoSize = true, Margin = new Padding(0, 8, 6, 0) }, _drives, usbBtn);
+        p.Controls.Add(_log); p.Controls.Add(UiKit.Row(runBtn, rollbackBtn, adminBtn)); p.Controls.Add(usbRow); p.Controls.Add(_repairChecks);
+        p.Controls.Add(UiKit.Title("Cứu hộ hệ thống"));
+        _log.BringToFront();
+        return p;
+    }
+
+    private void RefreshDrives()
+    {
+        _drives.Items.Clear();
+        foreach (var d in DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType != DriveType.CDRom && d.DriveType != DriveType.Network))
+            _drives.Items.Add(d.Name);
+        var rem = DriveInfo.GetDrives().FirstOrDefault(d => d.DriveType == DriveType.Removable && d.IsReady);
+        if (rem != null) _drives.SelectedItem = rem.Name; else if (_drives.Items.Count > 0) _drives.SelectedIndex = 0;
+    }
+
+    private void RunRepairs()
+    {
+        if (_repairChecks.CheckedIndices.Count == 0) { Log("Chưa chọn mục nào."); return; }
+        var dir = Path.Combine(_app.Quarantine.RegBackupDir); Directory.CreateDirectory(dir);
+        var rep = new SystemRepair(dir);
+        foreach (int i in _repairChecks.CheckedIndices)
+        {
+            var (label, run, _) = Repairs[i];
+            var r = run(rep);
+            Log($"{(r.Success ? "✔" : "✘")} {label}: {(r.Success ? "OK" : r.Message)}");
+        }
+        Log($"Backup Registry/hosts lưu tại: {dir}");
+    }
+
+    private void RunUsb()
+    {
+        if (_drives.SelectedItem is not string drive) return;
+        if (MessageBox.Show(this, $"Gỡ thuộc tính ẩn/hệ thống mọi file trên {drive} và cách ly autorun.inf?", "USB Repair", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        Cursor = Cursors.WaitCursor;
+        try { var r = UsbRepair.Repair(drive); Log($"USB {drive}: hiện {r.Unhidden} mục, cách ly {r.AutorunBackedUp} autorun.inf, {r.Errors.Count} lỗi."); foreach (var e in r.Errors.Take(5)) Log("   " + e); }
+        finally { Cursor = Cursors.Default; }
+    }
+
+    private void RollbackRegistry()
+    {
+        var dir = _app.Quarantine.RegBackupDir;
+        Directory.CreateDirectory(dir);
+        using var dlg = new OpenFileDialog
+        {
+            Title = "Chọn file backup Registry (.json) để khôi phục",
+            InitialDirectory = dir,
+            Filter = "Registry Backup (*.json)|*.json"
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        if (MessageBox.Show(this, $"Khôi phục Registry từ:\n{Path.GetFileName(dlg.FileName)}?", "Rollback Registry", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        try
+        {
+            RegistryBackup.Rollback(dlg.FileName);
+            Log($"✔ Rollback Registry thành công từ: {Path.GetFileName(dlg.FileName)}");
+        }
+        catch (Exception ex)
+        {
+            Log($"✘ Rollback thất bại: {ex.Message}");
+            MessageBox.Show(this, ex.Message, "Rollback thất bại", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void Elevate()
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath) { Verb = "runas", UseShellExecute = true });
+            Close();
+        }
+        catch (System.ComponentModel.Win32Exception) { Log("Đã hủy yêu cầu nâng quyền."); }
+    }
+
+    private void Log(string s) => _log.AppendText(s + Environment.NewLine);
+
+    // ===================== Page 4: Settings & DB =====================
+    private Panel BuildSettingsPage()
+    {
+        var p = new Panel();
+        _dbLabel = new Label { AutoSize = true, Margin = new Padding(0, 8, 12, 0) };
+        _urlBox = new TextBox { Width = 520, Text = _app.Settings.UpdateUrl };
+        _shaBox = new TextBox { Width = 520, Text = _app.Settings.UpdateSha256 };
+        var upd = UiKit.Btn("Update DB", async (_, _) => await UpdateDb(), true, 130);
+        _watchChk = new CheckBox { Text = "Bật User-mode Watcher (giám sát Downloads/Desktop/Temp/AppData + USB mới cắm)", AutoSize = true, Margin = new Padding(0, 14, 0, 0) };
+        _watchChk.CheckedChanged += (_, _) => ToggleWatcher();
+        var note = new Label { AutoSize = true, ForeColor = Color.DimGray, Text = "Mặc định TẮT để không tốn RAM. Gói DB: file .zip do tinyav-cli db-build --zip tạo ra (kèm SHA-256 để xác minh)." };
+        var keys = TinyAV.Core.Cloud.CloudKeys.Load(_app.BaseDir);
+        var provBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 160 };
+        provBox.Items.AddRange(new object[] { "VirusTotal", "MetaDefender", "OpenTIP" }); provBox.SelectedItem = keys.Provider; if (provBox.SelectedIndex < 0) provBox.SelectedIndex = 0;
+        var keyBox = new TextBox { Width = 360, UseSystemPasswordChar = true, Text = keys.KeyFor((string)provBox.SelectedItem!) };
+        provBox.SelectedIndexChanged += (_, _) => keyBox.Text = keys.KeyFor((string)provBox.SelectedItem!);
+        var cloudChk = new CheckBox { Text = "Xác minh phát hiện mơ hồ bằng cloud sau khi quét (chỉ gửi SHA-256, không upload file)", AutoSize = true, Checked = _app.Settings.CloudVerify, Margin = new Padding(0, 14, 0, 0) };
+        var amsiChk = new CheckBox { Text = "Bật AMSI Fallback (tận dụng Windows Defender / AV hệ thống khi Hash && YARA bỏ sót)", AutoSize = true, Checked = _app.Settings.AmsiFallback, Margin = new Padding(0, 6, 0, 0) };
+        amsiChk.CheckedChanged += (_, _) => { _app.Settings.AmsiFallback = amsiChk.Checked; _app.SaveSettings(); };
+        var saveKey = UiKit.Btn("Lưu API key", (_, _) =>
+        {
+            switch ((string)provBox.SelectedItem!) { case "VirusTotal": keys.VirusTotal = keyBox.Text.Trim(); break; case "MetaDefender": keys.MetaDefender = keyBox.Text.Trim(); break; default: keys.OpenTip = keyBox.Text.Trim(); break; }
+            keys.Provider = (string)provBox.SelectedItem!; keys.Save(_app.BaseDir);
+            _app.Settings.CloudVerify = cloudChk.Checked; _app.SaveSettings();
+            MessageBox.Show(this, "Đã lưu (mã hoá DPAPI trong cloud.dat).", "Cloud");
+        }, false, 130);
+        cloudChk.CheckedChanged += (_, _) => { _app.Settings.CloudVerify = cloudChk.Checked; _app.SaveSettings(); };
+        var cloudRow = UiKit.Row(new Label { Text = "Dịch vụ:", AutoSize = true, Margin = new Padding(0, 6, 4, 0) }, provBox, new Label { Text = "API key:", AutoSize = true, Margin = new Padding(12, 6, 4, 0) }, keyBox, saveKey);
+        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        flow.Controls.AddRange(new Control[] { UiKit.Title("Cài đặt && Cơ sở dữ liệu"), _dbLabel,
+            new Label { Text = "URL gói DB (.zip):", AutoSize = true, Margin = new Padding(0, 12, 0, 2) }, _urlBox,
+            new Label { Text = "SHA-256 gói DB (tùy chọn, khuyến nghị):", AutoSize = true, Margin = new Padding(0, 8, 0, 2) }, _shaBox,
+            new Panel { Height = 8, Width = 10 }, upd, _watchChk, note,
+            new Label { Text = "Tra hash trên đám mây (VirusTotal / MetaDefender / Kaspersky OpenTIP — dùng key miễn phí của bạn):", AutoSize = true, Margin = new Padding(0, 18, 0, 4) }, cloudRow, cloudChk, amsiChk });
+        p.Controls.Add(flow);
+        return p;
+    }
+
+    private async Task UpdateDb()
+    {
+        if (_running != null) { MessageBox.Show(this, "Đang quét, hãy đợi xong.", "Update DB"); return; }
+        _app.Settings.UpdateUrl = _urlBox.Text.Trim(); _app.Settings.UpdateSha256 = _shaBox.Text.Trim(); _app.SaveSettings();
+        if (!Uri.TryCreate(_app.Settings.UpdateUrl, UriKind.Absolute, out var u) || (u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "file"))
+        { MessageBox.Show(this, "Nhập URL hợp lệ (https://...).", "Update DB"); return; }
+        _dbLabel.Text = "Đang tải DB…";
+        try { await DbUpdater.UpdateAsync(_app.Settings.UpdateUrl, _app.Settings.UpdateSha256, _app.DbDir); MessageBox.Show(this, "Cập nhật DB thành công.", "Update DB"); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Update DB thất bại", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        _dbLabel.Text = _app.DbVersionText();
+    }
+
+    // ===================== Watcher =====================
+    private void ToggleWatcher()
+    {
+        _app.Settings.WatcherEnabled = _watchChk.Checked; _app.SaveSettings();
+        if (_watchChk.Checked) _watcher.Start(); else _watcher.Stop();
+    }
+
+    private void OnWatcherDetected(Detection d)
+    {
+        _pending.Add(d); _found.Add(d);
+        var it = new ListViewItem(new[] { d.Severity.ToString(), d.Name, d.Target, d.Detail ?? "" }) { Tag = d, ForeColor = d.Severity == Severity.Critical ? Color.Firebrick : Color.DarkOrange };
+        _results.Items.Add(it); _btnClean.Enabled = _btnIgnore.Enabled = true;
+        _tray.ShowBalloonTip(8000, "TinyAV: " + d.Name, d.Target + "\nBấm để xem và cách ly.", ToolTipIcon.Warning);
+    }
+
+    private const int WM_DEVICECHANGE = 0x0219, DBT_DEVICEARRIVAL = 0x8000, DBT_DEVTYP_VOLUME = 0x0002;
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg == WM_DEVICECHANGE && _watcher.Running && (int)m.WParam == DBT_DEVICEARRIVAL && m.LParam != IntPtr.Zero
+            && System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, 4) == DBT_DEVTYP_VOLUME)
+            BeginInvoke(new Action(OnUsbArrived));
+    }
+
+    private void OnUsbArrived()
+    {
+        if (_running != null) return;
+        var drives = ScanOrchestrator.RemovableDrives().ToArray();
+        if (drives.Length == 0) return;
+        if (MessageBox.Show(this, $"Phát hiện USB mới ({string.Join(", ", drives)}). Quét nhanh & kiểm tra file ẩn?", "TinyAV", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+        { ShowPage(0); StartScan(drives); }
+    }
+}
