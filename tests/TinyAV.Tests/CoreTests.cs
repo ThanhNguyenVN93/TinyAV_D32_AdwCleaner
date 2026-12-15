@@ -689,4 +689,29 @@ public class FallbackAndRemediationTests
         }
         finally { try { Directory.Delete(root, true); } catch { } }
     }
+
+    [Fact]
+    public void ReportExporter_GeneratesEncodedHtml_And_ContainmentIsSafe()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "tav_rep_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var outHtml = Path.Combine(root, "report.html");
+            var dets = new[]
+            {
+                new TinyAV.Core.Models.Detection(TinyAV.Core.Models.DetectionKind.Hash, TinyAV.Core.Models.Severity.Critical, "Malware.<X>", @"C:\bad\<script>.exe", "detail")
+            };
+            TinyAV.Core.Reporting.ReportExporter.ExportHtml(outHtml, "Custom Scan", 123, TimeSpan.FromSeconds(4.5), dets);
+            var html = File.ReadAllText(outHtml);
+            Assert.Contains("TinyAV", html);
+            Assert.Contains("123", html);
+            Assert.DoesNotContain("<script>.exe", html);
+            Assert.Contains("&lt;script&gt;.exe", html);
+
+            // Đảm bảo ProcessContainment không đụng tới chính process test hoặc System
+            Assert.Empty(TinyAV.Core.Behavior.ProcessContainment.TrySuspendSuspicious(new WhitelistManager(), TimeSpan.FromMilliseconds(1)));
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
 }

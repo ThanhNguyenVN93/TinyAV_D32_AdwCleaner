@@ -14,19 +14,22 @@ public sealed class CanaryGuard : IDisposable
     private static readonly byte[] CanaryContent = System.Text.Encoding.UTF8.GetBytes("TINYAV-CANARY-DO-NOT-MODIFY-2026");
 
     private readonly List<string> _dirs;
+    private readonly Scanners.WhitelistManager? _wl;
     private readonly List<FileSystemWatcher> _watchers = new();
     private readonly List<string> _canaryPaths = new();
     private readonly ConcurrentQueue<DateTime> _burst = new();
     private readonly object _lock = new();
     private bool _disposed;
 
+    public bool AutoSuspend { get; set; }
     public int BurstThreshold { get; set; } = 25;
     public TimeSpan BurstWindow { get; set; } = TimeSpan.FromSeconds(3);
     public event Action<Detection>? Detected;
 
-    public CanaryGuard(IEnumerable<string>? watchDirs = null)
+    public CanaryGuard(IEnumerable<string>? watchDirs = null, Scanners.WhitelistManager? wl = null)
     {
         _dirs = (watchDirs ?? DefaultDirs()).Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        _wl = wl;
     }
 
     public static IEnumerable<string> DefaultDirs()
@@ -119,8 +122,16 @@ public sealed class CanaryGuard : IDisposable
         }
     }
 
-    private void Raise(string name, string target, string detail) =>
+    private void Raise(string name, string target, string detail)
+    {
+        if (AutoSuspend && _wl != null)
+        {
+            var suspended = ProcessContainment.TrySuspendSuspicious(_wl);
+            if (suspended.Count > 0)
+                detail += " | Đã đóng băng: " + string.Join(", ", suspended.Select(s => $"{s.Name}({s.Pid})"));
+        }
         Detected?.Invoke(new Detection(DetectionKind.Process, Severity.Critical, name, target, detail));
+    }
 
     public void Stop()
     {

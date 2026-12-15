@@ -15,6 +15,8 @@ static class Program
         var f = new MainForm(new AppServices());
         int pi = Array.IndexOf(args, "--page");
         if (pi >= 0 && pi + 1 < args.Length && int.TryParse(args[pi + 1], out var n)) f.Load += (_, _) => f.GoToPage(n);
+        var scanArg = args.FirstOrDefault(a => !a.StartsWith("--") && (File.Exists(a) || Directory.Exists(a)));
+        if (scanArg != null) f.Load += (_, _) => f.ScanTargetPath(scanArg);
         Application.Run(f);
     }
 

@@ -30,7 +30,7 @@ TinyAV CLI (tinyav-cli.exe)
   tinyav-cli cloud key <vt|md|otip> <API key> | provider <vt|md|otip> | lookup <sha256|file> | status
   tinyav-cli net update|block|unblock|scan   Cập nhật feed C2/phishing, chặn Firewall, quét kết nối
   tinyav-cli service install|uninstall|start|stop|status   Quản lý dịch vụ nền tinyav-svc.exe
-  tinyav-cli scan ... [--cloud] [--no-amsi]   Xác minh cloud (SHA-256) / tắt fallback AMSI
+  tinyav-cli scan ... [--cloud] [--no-amsi] [--report out.html]   Xác minh cloud / tắt AMSI / xuất báo cáo HTML
   tinyav-cli yara-check <rules.yar>      Đếm rule load được / bị bỏ qua
   tinyav-cli yara-validate <rules.yar> <cleanDir> <out.yar> [--max N]  Loại rule báo nhầm trên thư mục sạch
   tinyav-cli test-eicar <dir>           Tạo file EICAR + đăng ký hash vào DB test
@@ -74,6 +74,12 @@ switch (pos[0])
         foreach (var d in found)
             Console.WriteLine($"[{d.Severity,-10}] {d.Name,-34} {d.Target}{(d.Detail != null ? "  | " + d.Detail : "")}");
         Console.WriteLine($"\nĐã kiểm tra {orch.FilesChecked} file trong {sw.Elapsed.TotalSeconds:F1}s — {found.Count} phát hiện.");
+        int ri = Array.IndexOf(args, "--report");
+        if (ri >= 0 && ri + 1 < args.Length)
+        {
+            TinyAV.Core.Reporting.ReportExporter.ExportHtml(args[ri + 1], quick ? "Quick Scan" : pos[1], orch.FilesChecked, sw.Elapsed, found);
+            Console.WriteLine("Đã xuất báo cáo HTML: " + args[ri + 1]);
+        }
         if (clean)
             foreach (var d in found.Where(x => File.Exists(x.Target) && x.Kind is DetectionKind.Hash or DetectionKind.Heuristic or DetectionKind.Usb or DetectionKind.Yara or DetectionKind.Amsi))
             {

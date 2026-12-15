@@ -57,7 +57,7 @@ public sealed class TinyAvBackgroundService : ServiceBase
         _etw.Start();
         AppLog.Info($"ETW Behavior Monitor bật (kernelTrace={_etw.UsingKernelTrace})");
 
-        _canary = new CanaryGuard();
+        _canary = new CanaryGuard(null, _wl) { AutoSuspend = true };
         _canary.Detected += OnDetected;
         _canary.Start();
         AppLog.Info("Canary Anti-Ransomware bật");

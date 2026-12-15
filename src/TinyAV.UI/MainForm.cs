@@ -20,10 +20,13 @@ public sealed class MainForm : Form
     private ListView _results = null!;
     private Label _status = null!;
     private ProgressBar _bar = null!;
-    private Button _btnQuick = null!, _btnCustom = null!, _btnUsb = null!, _btnCancel = null!, _btnClean = null!, _btnIgnore = null!;
+    private Button _btnQuick = null!, _btnCustom = null!, _btnUsb = null!, _btnCancel = null!, _btnClean = null!, _btnIgnore = null!, _btnReport = null!;
     private CancellationTokenSource? _cts;
     private ScanOrchestrator? _running;
     private List<Detection> _found = new();
+    private long _lastFilesChecked;
+    private TimeSpan _lastElapsed;
+    private string _lastScanTitle = "Quick Scan";
     private readonly System.Windows.Forms.Timer _tick = new() { Interval = 300 };
     private string _currentModule = "";
 
@@ -71,7 +74,7 @@ public sealed class MainForm : Form
         _watcher.Detected += d => BeginInvoke(new Action(() => OnWatcherDetected(d)));
         _behavior = new TinyAV.Core.Behavior.EtwBehaviorMonitor(_app.Whitelist);
         _behavior.Detected += d => BeginInvoke(new Action(() => OnWatcherDetected(d)));
-        _canary = new TinyAV.Core.Behavior.CanaryGuard();
+        _canary = new TinyAV.Core.Behavior.CanaryGuard(null, _app.Whitelist) { AutoSuspend = true };
         _canary.Detected += d => BeginInvoke(new Action(() => OnWatcherDetected(d)));
         _tray.Visible = true;
         _tray.BalloonTipClicked += (_, _) => { ShowPage(0); Show(); WindowState = FormWindowState.Normal; Activate(); };
@@ -89,6 +92,7 @@ public sealed class MainForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e) { _watcher.Dispose(); _behavior.Dispose(); _canary.Dispose(); _tray.Visible = false; _tray.Dispose(); base.OnFormClosed(e); }
 
     public void GoToPage(int i) => ShowPage(i);
+    public void ScanTargetPath(string path) { ShowPage(0); StartScan(new[] { path }); }
 
     private void ShowPage(int i)
     {
@@ -113,8 +117,9 @@ public sealed class MainForm : Form
         _results.CheckBoxes = true;
         _btnClean = UiKit.Btn("Cách ly mục đã chọn", (_, _) => CleanSelected(), true, 190);
         _btnIgnore = UiKit.Btn("Bỏ qua (Whitelist)", (_, _) => IgnoreSelected(), false, 170);
-        _btnClean.Enabled = _btnIgnore.Enabled = false;
-        var bottom = UiKit.Row(_btnClean, _btnIgnore); bottom.Dock = DockStyle.Bottom;
+        _btnReport = UiKit.Btn("Xuất báo cáo HTML", (_, _) => ExportReport(), false, 165);
+        _btnClean.Enabled = _btnIgnore.Enabled = _btnReport.Enabled = false;
+        var bottom = UiKit.Row(_btnClean, _btnIgnore, _btnReport); bottom.Dock = DockStyle.Bottom;
         var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 0, 0, 6) };
         top.Controls.AddRange(new Control[] { UiKit.Title("Quét hệ thống") });
         var btns = UiKit.Row(_btnQuick, _btnCustom, _btnUsb, _btnCancel, btnLog);
@@ -167,6 +172,7 @@ public sealed class MainForm : Form
             }
             TinyAV.Core.AppLog.Detections(_found);
             TinyAV.Core.AppLog.Info($"Hoàn tất: {orch.FilesChecked} file, {sw.Elapsed.TotalSeconds:F1}s, {_found.Count} phát hiện");
+            _lastFilesChecked = orch.FilesChecked; _lastElapsed = sw.Elapsed; _lastScanTitle = quick ? "Quick Scan" : string.Join("; ", roots!);
             ShowResults();
             _status.Text = $"Hoàn tất: {orch.FilesChecked:N0} file trong {sw.Elapsed.TotalSeconds:F1}s — {_found.Count} phát hiện.";
         }
@@ -191,6 +197,14 @@ public sealed class MainForm : Form
     {
         _btnQuick.Enabled = _btnCustom.Enabled = _btnUsb.Enabled = !on; _btnCancel.Enabled = on;
         _btnClean.Enabled = _btnIgnore.Enabled = !on && _found.Count > 0;
+        _btnReport.Enabled = !on && _lastFilesChecked > 0;
+    }
+
+    private void ExportReport()
+    {
+        var path = Path.Combine(_app.BaseDir, "logs", $"report_{DateTime.Now:yyyyMMdd_HHmmss}.html");
+        TinyAV.Core.Reporting.ReportExporter.ExportHtml(path, _lastScanTitle, _lastFilesChecked, _lastElapsed, _found);
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
     }
 
     private void ShowResults()
@@ -425,6 +439,8 @@ public sealed class MainForm : Form
         behChk.CheckedChanged += (_, _) => { _app.Settings.BehaviorMonitor = behChk.Checked; _app.SaveSettings(); if (behChk.Checked) _behavior.Start(); else _behavior.Stop(); };
         var canChk = new CheckBox { Text = "Bật Anti-Ransomware Canary (file mồi bảo vệ Desktop / Documents / Pictures)", AutoSize = true, Checked = _app.Settings.CanaryGuard, Margin = new Padding(0, 6, 0, 0) };
         canChk.CheckedChanged += (_, _) => { _app.Settings.CanaryGuard = canChk.Checked; _app.SaveSettings(); if (canChk.Checked) _canary.Start(); else _canary.Stop(); };
+        var shellChk = new CheckBox { Text = "Thêm 'Quét bằng TinyAV' vào menu chuột phải Windows Explorer", AutoSize = true, Checked = ShellIntegration.IsInstalled(), Margin = new Padding(0, 6, 0, 0) };
+        shellChk.CheckedChanged += (_, _) => { if (shellChk.Checked) ShellIntegration.Install(Application.ExecutablePath); else ShellIntegration.Uninstall(); };
         var netBtn = UiKit.Btn("Cập nhật & Chặn C2 Firewall", async (_, _) => await UpdateAndBlockC2(), false, 230);
         var netUnblockBtn = UiKit.Btn("Gỡ chặn C2 Firewall", (_, _) => { TinyAV.Core.Network.NetworkGuard.RemoveFirewallBlock(); MessageBox.Show(this, "Đã gỡ các rule TinyAV-Block-C2.", "Network Guard"); }, false, 175);
         var netRow = UiKit.Row(netBtn, netUnblockBtn);
@@ -442,7 +458,7 @@ public sealed class MainForm : Form
             new Label { Text = "URL gói DB (.zip):", AutoSize = true, Margin = new Padding(0, 12, 0, 2) }, _urlBox,
             new Label { Text = "SHA-256 gói DB (tùy chọn, khuyến nghị):", AutoSize = true, Margin = new Padding(0, 8, 0, 2) }, _shaBox,
             new Panel { Height = 8, Width = 10 }, upd, _watchChk, note,
-            new Label { Text = "Tra hash trên đám mây (VirusTotal / MetaDefender / Kaspersky OpenTIP — dùng key miễn phí của bạn):", AutoSize = true, Margin = new Padding(0, 18, 0, 4) }, cloudRow, cloudChk, amsiChk, behChk, canChk, netRow });
+            new Label { Text = "Tra hash trên đám mây (VirusTotal / MetaDefender / Kaspersky OpenTIP — dùng key miễn phí của bạn):", AutoSize = true, Margin = new Padding(0, 18, 0, 4) }, cloudRow, cloudChk, amsiChk, behChk, canChk, shellChk, netRow });
         p.Controls.Add(flow);
         return p;
     }
