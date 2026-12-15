@@ -14,8 +14,8 @@ public sealed class Remediator
 
     public static bool CanHandle(Detection d) =>
         (d.Kind == DetectionKind.Persistence &&
-         (d.Name.StartsWith("Persistence.Run.") || d.Name == "PUP.BlockedSigner" || d.Name.StartsWith("Persistence.Winlogon.") || d.Name.StartsWith("Persistence.WMI.") || d.Name == "Persistence.Task.UserDir" || d.Name == "PUP.KnownRegistry"))
-        || (d.Kind == DetectionKind.Browser && (d.Name == "Browser.ForcedPolicy" || d.Name == "PUP.BrowserExtension"));
+         (d.Name.StartsWith("Persistence.Run.") || d.Name == "PUP.BlockedSigner" || d.Name == "PUP.BlockedSigner.Service" || d.Name == "Persistence.Service.UnsignedUserDir" || d.Name.StartsWith("Persistence.Winlogon.") || d.Name.StartsWith("Persistence.WMI.") || d.Name == "Persistence.Task.UserDir" || d.Name == "PUP.KnownRegistry"))
+        || (d.Kind == DetectionKind.Browser && (d.Name == "Browser.ForcedPolicy" || d.Name == "PUP.BrowserExtension" || d.Name == "Browser.HijackedPref"));
 
     public RemediationResult Fix(Detection d)
     {
@@ -30,10 +30,14 @@ public sealed class Remediator
             }
             if (d.Name == "Persistence.Task.UserDir")
                 return FixScheduledTask(d.Target);
+            if (d.Name == "Persistence.Service.UnsignedUserDir" || d.Name == "PUP.BlockedSigner.Service")
+                return FixService(d.Target);
             if (d.Name == "Browser.ForcedPolicy")
                 return FixBrowserPolicy(d.Target);
             if (d.Name == "PUP.BrowserExtension")
                 return FixBrowserExtension(d.Target);
+            if (d.Name == "Browser.HijackedPref")
+                return FixBrowserPreferences(d.Target);
             if (d.Name == "PUP.KnownRegistry")
                 return new(false, "Khóa registry PUP: kiểm tra thủ công (tab Cứu hộ → Browser Policies nếu là policy)");
 
@@ -101,6 +105,49 @@ public sealed class Remediator
             return new(true, $"Đã gỡ nhóm Browser Policy '{name}' (có backup)");
         }
         return new(false, "Không tìm thấy policy để gỡ");
+    }
+
+    private RemediationResult FixService(string target)
+    {
+        const string prefix = @"HKLM\SYSTEM\CurrentControlSet\Services\";
+        if (!target.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            return new(false, "Service target không hợp lệ");
+        var svcName = target.Substring(prefix.Length);
+        var keyPath = @"SYSTEM\CurrentControlSet\Services\" + svcName;
+        var bk = new RegistryBackup(_backupDir); bk.Record("HKLM", keyPath, "Start"); bk.Save("svc_" + SafeName(svcName));
+        using var k = RegistryBackup.HiveOf("HKLM").OpenSubKey(keyPath, true);
+        if (k == null) return new(false, "Không mở được khóa service (cần Admin)");
+        using (var p = Process.Start(new ProcessStartInfo("sc.exe", $"stop \"{svcName}\"") { CreateNoWindow = true, UseShellExecute = false })) p?.WaitForExit(5000);
+        k.SetValue("Start", 4, Microsoft.Win32.RegistryValueKind.DWord); // Disabled
+        return new(true, $"Đã dừng & vô hiệu hóa service '{svcName}' (có backup)");
+    }
+
+    private RemediationResult FixBrowserPreferences(string prefPath)
+    {
+        if (!File.Exists(prefPath)) return new(false, "Không tìm thấy file Preferences");
+        File.Copy(prefPath, Path.Combine(_backupDir, $"prefs_{DateTime.Now:yyyyMMdd_HHmmss}_Preferences.json"), true);
+        var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(prefPath))?.AsObject();
+        if (node == null) return new(false, "Preferences không phải JSON hợp lệ");
+
+        var scanner = new BrowserScanner(AdwIndicators.Load(null));
+        if (node["homepage"] is System.Text.Json.Nodes.JsonValue hv && hv.TryGetValue<string>(out var hp) && scanner.MatchHijacker(hp) != null)
+        {
+            node.Remove("homepage");
+            node["homepage_is_newtabpage"] = true;
+        }
+        if (node["session"]?["startup_urls"] is System.Text.Json.Nodes.JsonArray arr)
+        {
+            for (int i = arr.Count - 1; i >= 0; i--)
+                if (arr[i] is System.Text.Json.Nodes.JsonValue sv && sv.TryGetValue<string>(out var su) && scanner.MatchHijacker(su) != null)
+                    arr.RemoveAt(i);
+        }
+        if (node["default_search_provider_data"]?["template_url_data"]?["url"] is System.Text.Json.Nodes.JsonValue dv
+            && dv.TryGetValue<string>(out var durl) && scanner.MatchHijacker(durl) != null)
+        {
+            node.Remove("default_search_provider_data");
+        }
+        File.WriteAllText(prefPath, node.ToJsonString());
+        return new(true, "Đã dọn hijacker khỏi Preferences (có backup)");
     }
 
     private RemediationResult FixBrowserExtension(string extDir)

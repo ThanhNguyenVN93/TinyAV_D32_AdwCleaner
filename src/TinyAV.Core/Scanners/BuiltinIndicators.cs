@@ -54,11 +54,20 @@ public static class BuiltinIndicators
         "Spigot, Inc", "Wajam", "Wavesor", "DefaultTab", "Linkury",
     };
 
+    private static readonly string[] Hijackers =
+    {
+        "conduit.com", "search.conduit.com", "trovi.com", "babylon.com", "search.babylon.com",
+        "mywebsearch.com", "ask.com", "search.ask.com", "sweetim.com", "istartsurf.com",
+        "delta-homes.com", "mystartsearch.com", "nationzoom.com", "v9.com", "22find.com",
+        "qvo6.com", "omiga-plus.com", "search-gol.com", "snapdo.com", "hao123.com",
+        "default-search.net", "search.genieo.com", "onestart.ai", "wavebrowser.co"
+    };
+
     /// <summary>Gộp danh sách có sẵn vào ind (không trùng lặp).</summary>
     public static AdwIndicators Merge(AdwIndicators ind)
     {
         static void Add(List<string> l, IEnumerable<string> items) { foreach (var i in items) if (!l.Contains(i, StringComparer.OrdinalIgnoreCase)) l.Add(i); }
-        Add(ind.Paths, Dirs); Add(ind.RegistryKeys, RegKeys); Add(ind.BlockedSigners, Signers);
+        Add(ind.Paths, Dirs); Add(ind.RegistryKeys, RegKeys); Add(ind.BlockedSigners, Signers); Add(ind.HijackerDomains, Hijackers);
         if (string.IsNullOrEmpty(ind.Version)) ind.Version = Version;
         return ind;
     }

@@ -10,6 +10,7 @@ public sealed class AdwIndicators
     [JsonPropertyName("registry_keys")] public List<string> RegistryKeys { get; set; } = new();
     [JsonPropertyName("browser_extensions")] public List<string> BrowserExtensions { get; set; } = new();
     [JsonPropertyName("blocked_signers")] public List<string> BlockedSigners { get; set; } = new();
+    [JsonPropertyName("hijacker_domains")] public List<string> HijackerDomains { get; set; } = new();
 
     /// <summary>Đọc file (nếu có, lỗi JSON thì bỏ qua) và luôn gộp danh sách built-in.</summary>
     public static AdwIndicators Load(string? path)

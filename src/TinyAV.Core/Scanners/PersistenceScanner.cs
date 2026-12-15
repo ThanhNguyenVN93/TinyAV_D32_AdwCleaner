@@ -67,6 +67,7 @@ public sealed class PersistenceScanner
         }
 
         foreach (var d in ScanTasks()) yield return d;
+        foreach (var d in ScanServices()) yield return d;
 
         foreach (var p in _ind.Paths)
         {
@@ -102,6 +103,31 @@ public sealed class PersistenceScanner
                 if (!(valid && _wl.IsSignerTrusted(signer)))
                     yield return new(DetectionKind.Persistence, Severity.Suspicious, "Persistence.Task.UserDir", f, cmd);
             }
+        }
+    }
+
+    private IEnumerable<Detection> ScanServices()
+    {
+        const string root = @"SYSTEM\CurrentControlSet\Services";
+        using var svcs = Registry.LocalMachine.OpenSubKey(root);
+        if (svcs == null) yield break;
+        foreach (var name in svcs.GetSubKeyNames())
+        {
+            using var k = svcs.OpenSubKey(name);
+            if (k == null) continue;
+            var start = k.GetValue("Start") is int s ? s : -1;
+            var type = k.GetValue("Type") is int t ? t : -1;
+            // Chỉ quét user-mode service (Own/Share/Interactive) đang bật (Auto=2, Manual=3)
+            if (start is not (2 or 3) || (type & 0x30) == 0) continue;
+            var img = k.GetValue("ImagePath")?.ToString();
+            if (string.IsNullOrWhiteSpace(img)) continue;
+            var exe = ExtractExePath(img!);
+            if (exe == null || _wl.IsPathExcluded(exe) || WhitelistManager.IsKnownDevToolPath(exe) || !File.Exists(exe)) continue;
+            var (valid, signer) = SignatureVerifier.Verify(exe);
+            if (valid && _ind.BlockedSigners.Any(b => signer?.Contains(b, StringComparison.OrdinalIgnoreCase) == true))
+                yield return new(DetectionKind.Persistence, Severity.Warning, "PUP.BlockedSigner.Service", $@"HKLM\{root}\{name}", $"{img} (signer={signer})");
+            else if (!valid && RiskyMarkers.Any(exe.ToLowerInvariant().Contains))
+                yield return new(DetectionKind.Persistence, Severity.Suspicious, "Persistence.Service.UnsignedUserDir", $@"HKLM\{root}\{name}", img);
         }
     }
 

@@ -513,4 +513,36 @@ public class FallbackAndRemediationTests
         }
         finally { try { Directory.Delete(root, true); } catch { } }
     }
+
+    [Fact]
+    public void BrowserScanner_And_Remediator_CleanHijackedPreferences()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "tav_pref_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var pref = Path.Combine(root, "Preferences");
+        var bkDir = Path.Combine(root, "backup");
+        File.WriteAllText(pref, """
+        {
+          "homepage": "https://search.conduit.com/?q=1",
+          "homepage_is_newtabpage": false,
+          "session": { "startup_urls": ["https://google.com", "https://trovi.com/"] },
+          "default_search_provider_data": { "template_url_data": { "url": "https://search.babylon.com/?q={searchTerms}" } }
+        }
+        """);
+        try
+        {
+            var bs = new BrowserScanner(AdwIndicators.Load(null));
+            var d = bs.CheckPreferencesFile(pref, "Chrome (Default)");
+            Assert.NotNull(d);
+            Assert.Equal("Browser.HijackedPref", d!.Name);
+            Assert.True(Remediator.CanHandle(d));
+            Assert.True(Remediator.CanHandle(new TinyAV.Core.Models.Detection(TinyAV.Core.Models.DetectionKind.Persistence, TinyAV.Core.Models.Severity.Suspicious, "Persistence.Service.UnsignedUserDir", @"HKLM\SYSTEM\CurrentControlSet\Services\BadSvc")));
+
+            var rr = new Remediator(bkDir).Fix(d);
+            Assert.True(rr.Success);
+            Assert.Null(bs.CheckPreferencesFile(pref, "Chrome (Default)"));
+            Assert.Contains("https://google.com", File.ReadAllText(pref));
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
 }
