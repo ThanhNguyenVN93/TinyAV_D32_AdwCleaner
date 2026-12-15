@@ -443,7 +443,7 @@ public sealed class MainForm : Form
             File.Copy(Application.ExecutablePath, rndExe, true);
             var sq = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath)!, "e_sqlite3.dll");
             if (File.Exists(sq)) File.Copy(sq, Path.Combine(dir, "e_sqlite3.dll"), true);
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(rndExe, $"--basedir \"{_app.BaseDir}\"") { UseShellExecute = true });
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(rndExe, $"--wait --basedir \"{_app.BaseDir}\"") { UseShellExecute = true });
             Close();
         }
         catch (Exception ex) { Log($"✘ Không thể chạy tên ngẫu nhiên: {ex.Message}"); }
@@ -453,7 +453,7 @@ public sealed class MainForm : Form
     {
         try
         {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath) { Verb = "runas", UseShellExecute = true });
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath, "--wait") { Verb = "runas", UseShellExecute = true });
             Close();
         }
         catch (System.ComponentModel.Win32Exception) { Log("Đã hủy yêu cầu nâng quyền."); }
