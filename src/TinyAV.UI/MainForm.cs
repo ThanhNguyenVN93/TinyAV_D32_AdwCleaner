@@ -11,6 +11,8 @@ public sealed class MainForm : Form
     private readonly Panel[] _pages = new Panel[4];
     private readonly Button[] _nav = new Button[4];
     private readonly Watcher _watcher;
+    private readonly TinyAV.Core.Behavior.EtwBehaviorMonitor _behavior;
+    private readonly TinyAV.Core.Behavior.CanaryGuard _canary;
     private readonly NotifyIcon _tray = new() { Icon = SystemIcons.Shield, Text = "TinyAV" };
     private readonly List<Detection> _pending = new();
 
@@ -67,15 +69,24 @@ public sealed class MainForm : Form
         _tick.Tick += (_, _) => UpdateProgress();
         _watcher = new Watcher(_app);
         _watcher.Detected += d => BeginInvoke(new Action(() => OnWatcherDetected(d)));
+        _behavior = new TinyAV.Core.Behavior.EtwBehaviorMonitor(_app.Whitelist);
+        _behavior.Detected += d => BeginInvoke(new Action(() => OnWatcherDetected(d)));
+        _canary = new TinyAV.Core.Behavior.CanaryGuard();
+        _canary.Detected += d => BeginInvoke(new Action(() => OnWatcherDetected(d)));
         _tray.Visible = true;
         _tray.BalloonTipClicked += (_, _) => { ShowPage(0); Show(); WindowState = FormWindowState.Normal; Activate(); };
         _tray.DoubleClick += (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
 
         ShowPage(0);
-        Load += (_, _) => { if (_app.Settings.WatcherEnabled) { _watchChk.Checked = true; } };
+        Load += (_, _) =>
+        {
+            if (_app.Settings.WatcherEnabled) _watchChk.Checked = true;
+            if (_app.Settings.BehaviorMonitor) _behavior.Start();
+            if (_app.Settings.CanaryGuard) _canary.Start();
+        };
     }
 
-    protected override void OnFormClosed(FormClosedEventArgs e) { _watcher.Dispose(); _tray.Visible = false; _tray.Dispose(); base.OnFormClosed(e); }
+    protected override void OnFormClosed(FormClosedEventArgs e) { _watcher.Dispose(); _behavior.Dispose(); _canary.Dispose(); _tray.Visible = false; _tray.Dispose(); base.OnFormClosed(e); }
 
     public void GoToPage(int i) => ShowPage(i);
 
@@ -410,6 +421,13 @@ public sealed class MainForm : Form
         var cloudChk = new CheckBox { Text = "Xác minh phát hiện mơ hồ bằng cloud sau khi quét (chỉ gửi SHA-256, không upload file)", AutoSize = true, Checked = _app.Settings.CloudVerify, Margin = new Padding(0, 14, 0, 0) };
         var amsiChk = new CheckBox { Text = "Bật AMSI Fallback (tận dụng Windows Defender / AV hệ thống khi Hash && YARA bỏ sót)", AutoSize = true, Checked = _app.Settings.AmsiFallback, Margin = new Padding(0, 6, 0, 0) };
         amsiChk.CheckedChanged += (_, _) => { _app.Settings.AmsiFallback = amsiChk.Checked; _app.SaveSettings(); };
+        var behChk = new CheckBox { Text = "Bật ETW Behavior Monitor (giám sát tiến trình LOLBin / AppData khởi chạy)", AutoSize = true, Checked = _app.Settings.BehaviorMonitor, Margin = new Padding(0, 6, 0, 0) };
+        behChk.CheckedChanged += (_, _) => { _app.Settings.BehaviorMonitor = behChk.Checked; _app.SaveSettings(); if (behChk.Checked) _behavior.Start(); else _behavior.Stop(); };
+        var canChk = new CheckBox { Text = "Bật Anti-Ransomware Canary (file mồi bảo vệ Desktop / Documents / Pictures)", AutoSize = true, Checked = _app.Settings.CanaryGuard, Margin = new Padding(0, 6, 0, 0) };
+        canChk.CheckedChanged += (_, _) => { _app.Settings.CanaryGuard = canChk.Checked; _app.SaveSettings(); if (canChk.Checked) _canary.Start(); else _canary.Stop(); };
+        var netBtn = UiKit.Btn("Cập nhật & Chặn C2 Firewall", async (_, _) => await UpdateAndBlockC2(), false, 230);
+        var netUnblockBtn = UiKit.Btn("Gỡ chặn C2 Firewall", (_, _) => { TinyAV.Core.Network.NetworkGuard.RemoveFirewallBlock(); MessageBox.Show(this, "Đã gỡ các rule TinyAV-Block-C2.", "Network Guard"); }, false, 175);
+        var netRow = UiKit.Row(netBtn, netUnblockBtn);
         var saveKey = UiKit.Btn("Lưu API key", (_, _) =>
         {
             switch ((string)provBox.SelectedItem!) { case "VirusTotal": keys.VirusTotal = keyBox.Text.Trim(); break; case "MetaDefender": keys.MetaDefender = keyBox.Text.Trim(); break; default: keys.OpenTip = keyBox.Text.Trim(); break; }
@@ -424,9 +442,21 @@ public sealed class MainForm : Form
             new Label { Text = "URL gói DB (.zip):", AutoSize = true, Margin = new Padding(0, 12, 0, 2) }, _urlBox,
             new Label { Text = "SHA-256 gói DB (tùy chọn, khuyến nghị):", AutoSize = true, Margin = new Padding(0, 8, 0, 2) }, _shaBox,
             new Panel { Height = 8, Width = 10 }, upd, _watchChk, note,
-            new Label { Text = "Tra hash trên đám mây (VirusTotal / MetaDefender / Kaspersky OpenTIP — dùng key miễn phí của bạn):", AutoSize = true, Margin = new Padding(0, 18, 0, 4) }, cloudRow, cloudChk, amsiChk });
+            new Label { Text = "Tra hash trên đám mây (VirusTotal / MetaDefender / Kaspersky OpenTIP — dùng key miễn phí của bạn):", AutoSize = true, Margin = new Padding(0, 18, 0, 4) }, cloudRow, cloudChk, amsiChk, behChk, canChk, netRow });
         p.Controls.Add(flow);
         return p;
+    }
+
+    private async Task UpdateAndBlockC2()
+    {
+        try
+        {
+            var ng = new TinyAV.Core.Network.NetworkGuard(_app.DbDir);
+            var (ips, doms) = await Task.Run(() => ng.UpdateFeeds());
+            var (ok, msg) = await Task.Run(() => ng.ApplyFirewallBlock());
+            MessageBox.Show(this, $"Đã tải {ips:N0} IP C2, {doms:N0} domain độc hại.\n{msg}", "Network Guard", MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Network Guard lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
     private async Task UpdateDb()

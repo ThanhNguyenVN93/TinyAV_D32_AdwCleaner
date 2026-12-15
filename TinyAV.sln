@@ -9,6 +9,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TinyAV.Core", "src\TinyAV.C
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TinyAV.UI", "src\TinyAV.UI\TinyAV.UI.csproj", "{E130B9A6-36DE-4F52-86E5-DC8D87D8DF5E}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72D-47B6-A68D-7590B98EB39B}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TinyAV.Service", "src\TinyAV.Service\TinyAV.Service.csproj", "{71937905-5D05-45DF-952E-0B06A3671B2E}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -55,8 +59,23 @@ Global
 		{E130B9A6-36DE-4F52-86E5-DC8D87D8DF5E}.Release|x64.Build.0 = Release|Any CPU
 		{E130B9A6-36DE-4F52-86E5-DC8D87D8DF5E}.Release|x86.ActiveCfg = Release|Any CPU
 		{E130B9A6-36DE-4F52-86E5-DC8D87D8DF5E}.Release|x86.Build.0 = Release|Any CPU
+		{71937905-5D05-45DF-952E-0B06A3671B2E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{71937905-5D05-45DF-952E-0B06A3671B2E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{71937905-5D05-45DF-952E-0B06A3671B2E}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{71937905-5D05-45DF-952E-0B06A3671B2E}.Debug|x64.Build.0 = Debug|Any CPU
+		{71937905-5D05-45DF-952E-0B06A3671B2E}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{71937905-5D05-45DF-952E-0B06A3671B2E}.Debug|x86.Build.0 = Debug|Any CPU
+		{71937905-5D05-45DF-952E-0B06A3671B2E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{71937905-5D05-45DF-952E-0B06A3671B2E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{71937905-5D05-45DF-952E-0B06A3671B2E}.Release|x64.ActiveCfg = Release|Any CPU
+		{71937905-5D05-45DF-952E-0B06A3671B2E}.Release|x64.Build.0 = Release|Any CPU
+		{71937905-5D05-45DF-952E-0B06A3671B2E}.Release|x86.ActiveCfg = Release|Any CPU
+		{71937905-5D05-45DF-952E-0B06A3671B2E}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{71937905-5D05-45DF-952E-0B06A3671B2E} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal

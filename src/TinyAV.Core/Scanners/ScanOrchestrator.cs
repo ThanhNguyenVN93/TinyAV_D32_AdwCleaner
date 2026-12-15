@@ -14,10 +14,11 @@ public sealed class ScanOrchestrator
     private readonly WhitelistManager _wl;
     private readonly YaraScanner? _yara;
     private readonly AmsiScanner? _amsi;
+    private readonly Network.NetworkGuard? _net;
     private readonly ArchiveScanner _archive;
 
-    public ScanOrchestrator(HashScanner hash, HeuristicScanner heur, PersistenceScanner pers, BrowserScanner browser, WhitelistManager wl, YaraScanner? yara = null, AmsiScanner? amsi = null)
-    { _hash = hash; _heur = heur; _pers = pers; _browser = browser; _wl = wl; _yara = yara; _amsi = amsi; _archive = new ArchiveScanner(hash, wl, yara, amsi); }
+    public ScanOrchestrator(HashScanner hash, HeuristicScanner heur, PersistenceScanner pers, BrowserScanner browser, WhitelistManager wl, YaraScanner? yara = null, AmsiScanner? amsi = null, Network.NetworkGuard? net = null)
+    { _hash = hash; _heur = heur; _pers = pers; _browser = browser; _wl = wl; _yara = yara; _amsi = amsi; _net = net; _archive = new ArchiveScanner(hash, wl, yara, amsi); }
 
     private readonly ConcurrentDictionary<string, byte> _seenMap = new(StringComparer.OrdinalIgnoreCase);
     public long FilesChecked;
@@ -85,6 +86,7 @@ public sealed class ScanOrchestrator
             foreach (var d in WmiScanner.Scan()) results.Add(d);
             Progress?.Invoke("Browsers");
             foreach (var d in _browser.Scan()) results.Add(d);
+            if (_net != null) { Progress?.Invoke("Network C2"); foreach (var d in _net.ScanActiveConnections()) results.Add(d); }
         }
         foreach (var t in targets)
         {

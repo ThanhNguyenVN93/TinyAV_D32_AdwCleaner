@@ -33,9 +33,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet build src\TinyAV.Cli\TinyAV.Cli.csproj -c Release -o _out_cli
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build src\TinyAV.Service\TinyAV.Service.csproj -c Release -o _out_svc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force app_dist, release_out | Out-Null
           Copy-Item _out_ui\TinyAV.exe app_dist\ -Force
           Copy-Item _out_cli\tinyav-cli.exe app_dist\ -Force
+          Copy-Item _out_svc\tinyav-svc.exe app_dist\ -Force
           if (Test-Path _out_ui\e_sqlite3.dll) { Copy-Item _out_ui\e_sqlite3.dll app_dist\ -Force }
           Compress-Archive -Path app_dist\* -DestinationPath release_out\TinyAV-win-x64.zip -Force
           $hash = (Get-FileHash release_out\TinyAV-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
