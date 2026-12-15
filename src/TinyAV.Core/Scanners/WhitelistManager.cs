@@ -46,7 +46,8 @@ public sealed class WhitelistManager
     private static readonly string[] DevToolMarkers =
     {
         @"\windowsapps\", @"\git\usr\bin\", @"\git\bin\", @"\git\mingw64\bin\",
-        @"\ms-playwright\", @"\.nuget\packages\", @"\programs\python\", @"\appdata\local\python\"
+        @"\ms-playwright\", @"\.nuget\packages\", @"\programs\python\", @"\appdata\local\python\",
+        @"\temp\costura\"
     };
 
     /// <summary>Đường dẫn toolchain dev phổ biến (chỉ bỏ qua Heuristic/Process không ký; vẫn quét Hash/YARA).</summary>

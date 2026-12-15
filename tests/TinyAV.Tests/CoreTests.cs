@@ -771,7 +771,7 @@ public class FallbackAndRemediationTests
         try
         {
             var pdfBad = Path.Combine(root, "invoice.pdf");
-            File.WriteAllText(pdfBad, "%PDF-1.7\n1 0 obj << /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >> endobj\n");
+            File.WriteAllText(pdfBad, "%PDF-1.7\n1 0 obj << /OpenAction << /S /JavaScript /JS (app.launchURL('https://evil.test')) >> >> endobj\n");
             var pdfHits = new PdfScanner(new WhitelistManager()).ScanFile(pdfBad).ToList();
             Assert.Single(pdfHits);
             Assert.Equal("PDF.SuspiciousAction", pdfHits[0].Name);

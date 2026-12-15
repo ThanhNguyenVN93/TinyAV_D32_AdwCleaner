@@ -11,6 +11,11 @@ public sealed class PdfScanner
     private static readonly Regex TagLaunch = new(@"/Launch\b", RegexOptions.Compiled);
     private static readonly Regex TagJs = new(@"(/JavaScript|/JS)\b", RegexOptions.Compiled);
     private static readonly Regex TagAuto = new(@"(/OpenAction|/AA)\b", RegexOptions.Compiled);
+    private static readonly string[] SuspiciousJsMarkers =
+    {
+        "eval(", "unescape(", "fromcharcode", "launchurl", "exportdataobject", "submitform",
+        "util.printf", "http://", "https://", "powershell", "cmd.exe", "wscript", "activexobject"
+    };
 
     private readonly WhitelistManager _wl;
     private readonly YaraScanner? _yara;
@@ -41,13 +46,15 @@ public sealed class PdfScanner
         if (!(data[0] == '%' && data[1] == 'P' && data[2] == 'D' && data[3] == 'F')) yield break;
 
         var text = Encoding.ASCII.GetString(data);
+        var lower = text.ToLowerInvariant();
         bool hasLaunch = TagLaunch.IsMatch(text);
         bool hasJs = TagJs.IsMatch(text);
         bool hasAuto = TagAuto.IsMatch(text);
+        bool hasSuspiciousJs = hasJs && hasAuto && SuspiciousJsMarkers.Any(lower.Contains);
 
         var reasons = new List<string>();
         if (hasLaunch) reasons.Add("/Launch (chạy file/lệnh ngoài)");
-        if (hasJs && hasAuto) reasons.Add("/JavaScript + /OpenAction (tự chạy script khi mở)");
+        if (hasSuspiciousJs) reasons.Add("/JavaScript + /OpenAction đáng ngờ");
 
         if (reasons.Count == 0) yield break;
 
