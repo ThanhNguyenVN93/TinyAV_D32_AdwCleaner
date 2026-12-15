@@ -12,7 +12,7 @@ static class Program
         TinyAV.Core.AppLog.Info("=== TinyAV UI khởi động (admin=" + IsAdmin() + ") ===");
         Application.ThreadException += (_, e) => TinyAV.Core.AppLog.Error("Unhandled UI exception", e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => TinyAV.Core.AppLog.Error("Unhandled exception", e.ExceptionObject as Exception);
-        var f = new MainForm(new AppServices());
+        var f = new MainForm(new AppServices(), args.Contains("--tray"));
         int pi = Array.IndexOf(args, "--page");
         if (pi >= 0 && pi + 1 < args.Length && int.TryParse(args[pi + 1], out var n)) f.Load += (_, _) => f.GoToPage(n);
         var scanArg = args.FirstOrDefault(a => !a.StartsWith("--") && (File.Exists(a) || Directory.Exists(a)));

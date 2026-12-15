@@ -32,4 +32,20 @@ public static class ShellIntegration
         foreach (var root in new[] { FileKey, DirKey })
             Registry.CurrentUser.DeleteSubKeyTree(root, false);
     }
+
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunVal = "TinyAV";
+
+    public static bool IsStartupEnabled()
+    {
+        using var k = Registry.CurrentUser.OpenSubKey(RunKey);
+        return k?.GetValue(RunVal) != null;
+    }
+
+    public static void SetStartup(string exePath, bool enable)
+    {
+        using var k = Registry.CurrentUser.CreateSubKey(RunKey, true);
+        if (enable) k.SetValue(RunVal, $"\"{Path.GetFullPath(exePath)}\" --tray");
+        else k.DeleteValue(RunVal, false);
+    }
 }

@@ -44,7 +44,7 @@ public sealed class MainForm : Form
     private CheckBox _watchChk = null!;
     private TextBox _urlBox = null!, _shaBox = null!;
 
-    public MainForm(AppServices app)
+    public MainForm(AppServices app, bool startInTray = false)
     {
         _app = app;
         Text = "TinyAV — D32 + AdwCleaner";
@@ -84,8 +84,13 @@ public sealed class MainForm : Form
         _canary = new TinyAV.Core.Behavior.CanaryGuard(null, _app.Whitelist) { AutoSuspend = true };
         _canary.Detected += d => BeginInvoke(new Action(() => OnWatcherDetected(d)));
         _tray.Visible = true;
-        _tray.BalloonTipClicked += (_, _) => { ShowPage(0); Show(); WindowState = FormWindowState.Normal; Activate(); };
-        _tray.DoubleClick += (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
+        var trayMenu = new ContextMenuStrip();
+        trayMenu.Items.Add("Mở TinyAV", null, (_, _) => { Show(); WindowState = FormWindowState.Normal; ShowInTaskbar = true; Activate(); });
+        trayMenu.Items.Add("⚡ Quick Scan", null, (_, _) => { Show(); WindowState = FormWindowState.Normal; ShowInTaskbar = true; ShowPage(0); StartScan(null); });
+        trayMenu.Items.Add("Thoát", null, (_, _) => Close());
+        _tray.ContextMenuStrip = trayMenu;
+        _tray.BalloonTipClicked += (_, _) => { ShowPage(0); Show(); WindowState = FormWindowState.Normal; ShowInTaskbar = true; Activate(); };
+        _tray.DoubleClick += (_, _) => { Show(); WindowState = FormWindowState.Normal; ShowInTaskbar = true; Activate(); };
 
         ShowPage(0);
         Load += (_, _) =>
@@ -95,6 +100,12 @@ public sealed class MainForm : Form
             if (_app.Settings.CanaryGuard) _canary.Start();
             UpdateGuardBadge();
         };
+        if (startInTray)
+        {
+            WindowState = FormWindowState.Minimized;
+            ShowInTaskbar = false;
+            Shown += (_, _) => Hide();
+        }
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e) { _watcher.Dispose(); _behavior.Dispose(); _canary.Dispose(); _tray.Visible = false; _tray.Dispose(); base.OnFormClosed(e); }
@@ -455,6 +466,8 @@ public sealed class MainForm : Form
         canChk.CheckedChanged += (_, _) => { _app.Settings.CanaryGuard = canChk.Checked; _app.SaveSettings(); if (canChk.Checked) _canary.Start(); else _canary.Stop(); UpdateGuardBadge(); };
         var shellChk = new CheckBox { Text = "Thêm 'Quét bằng TinyAV' vào menu chuột phải Windows Explorer", AutoSize = true, Checked = ShellIntegration.IsInstalled(), Margin = new Padding(0, 6, 0, 0) };
         shellChk.CheckedChanged += (_, _) => { if (shellChk.Checked) ShellIntegration.Install(Application.ExecutablePath); else ShellIntegration.Uninstall(); };
+        var startupChk = new CheckBox { Text = "Khởi động TinyAV cùng Windows (chạy ngầm ở khay hệ thống)", AutoSize = true, Checked = ShellIntegration.IsStartupEnabled(), Margin = new Padding(0, 6, 0, 0) };
+        startupChk.CheckedChanged += (_, _) => ShellIntegration.SetStartup(Application.ExecutablePath, startupChk.Checked);
         var netBtn = UiKit.Btn("Cập nhật & Chặn C2 Firewall", async (_, _) => await UpdateAndBlockC2(), false, 230);
         var netUnblockBtn = UiKit.Btn("Gỡ chặn C2 Firewall", (_, _) => { TinyAV.Core.Network.NetworkGuard.RemoveFirewallBlock(); MessageBox.Show(this, "Đã gỡ các rule TinyAV-Block-C2.", "Network Guard"); }, false, 175);
         var netRow = UiKit.Row(netBtn, netUnblockBtn);
@@ -479,7 +492,7 @@ public sealed class MainForm : Form
             new Label { Text = "SHA-256 gói DB (tùy chọn, khuyến nghị):", AutoSize = true, Margin = new Padding(0, 6, 0, 2) }, _shaBox,
             new Panel { Height = 6, Width = 10 }, upd,
             Sec("2. Bảo vệ thời gian thực & Hành vi"), _watchChk, note, amsiChk, behChk, canChk,
-            Sec("3. Mạng C2 & Tích hợp hệ thống"), netRow, svcRow, shellChk,
+            Sec("3. Mạng C2 & Tích hợp hệ thống"), netRow, svcRow, shellChk, startupChk,
             Sec("4. Tra hash trên đám mây (chỉ gửi SHA-256)"), cloudRow, cloudChk });
         p.Controls.Add(flow);
         return p;
