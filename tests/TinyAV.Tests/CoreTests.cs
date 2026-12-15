@@ -762,4 +762,44 @@ public class FallbackAndRemediationTests
         }
         finally { try { Directory.Delete(root, true); } catch { } }
     }
+
+    [Fact]
+    public void AdsScanner_And_PdfScanner_Work()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "tav_adspdf_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var pdfBad = Path.Combine(root, "invoice.pdf");
+            File.WriteAllText(pdfBad, "%PDF-1.7\n1 0 obj << /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >> endobj\n");
+            var pdfHits = new PdfScanner(new WhitelistManager()).ScanFile(pdfBad).ToList();
+            Assert.Single(pdfHits);
+            Assert.Equal("PDF.SuspiciousAction", pdfHits[0].Name);
+
+            var pdfClean = Path.Combine(root, "clean.pdf");
+            File.WriteAllText(pdfClean, "%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n");
+            Assert.Empty(new PdfScanner(new WhitelistManager()).ScanFile(pdfClean));
+
+            // ADS + Zone.Identifier (trên NTFS)
+            var note = Path.Combine(root, "note.txt");
+            File.WriteAllText(note, "hello");
+            try
+            {
+                File.WriteAllText(note + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://evil.example/drop.exe\r\n");
+                File.WriteAllBytes(note + ":evil.exe", new byte[] { (byte)'M', (byte)'Z', 0x90, 0x00 });
+            }
+            catch { return; } // bỏ qua nếu filesystem không phải NTFS
+
+            Assert.Equal("https://evil.example/drop.exe", AdsScanner.ReadZoneHostUrl(note));
+            var adsHits = AdsScanner.ScanFile(note, new WhitelistManager()).ToList();
+            Assert.Single(adsHits);
+            Assert.Equal("ADS.HiddenPayload", adsHits[0].Name);
+            Assert.True(Remediator.CanHandle(adsHits[0]));
+            var rr = new Remediator(Path.Combine(root, "bk")).Fix(adsHits[0]);
+            Assert.True(rr.Success);
+            Assert.Empty(AdsScanner.ScanFile(note, new WhitelistManager()));
+            Assert.True(File.Exists(note));
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
 }

@@ -17,9 +17,10 @@ public sealed class ScanOrchestrator
     private readonly Network.NetworkGuard? _net;
     private readonly ArchiveScanner _archive;
     private readonly OfficeMacroScanner _office;
+    private readonly PdfScanner _pdf;
 
     public ScanOrchestrator(HashScanner hash, HeuristicScanner heur, PersistenceScanner pers, BrowserScanner browser, WhitelistManager wl, YaraScanner? yara = null, AmsiScanner? amsi = null, Network.NetworkGuard? net = null)
-    { _hash = hash; _heur = heur; _pers = pers; _browser = browser; _wl = wl; _yara = yara; _amsi = amsi; _net = net; _archive = new ArchiveScanner(hash, wl, yara, amsi); _office = new OfficeMacroScanner(wl, yara, amsi); }
+    { _hash = hash; _heur = heur; _pers = pers; _browser = browser; _wl = wl; _yara = yara; _amsi = amsi; _net = net; _archive = new ArchiveScanner(hash, wl, yara, amsi); _office = new OfficeMacroScanner(wl, yara, amsi); _pdf = new PdfScanner(wl, yara, amsi); }
 
     private readonly ConcurrentDictionary<string, byte> _seenMap = new(StringComparer.OrdinalIgnoreCase);
     public long FilesChecked;
@@ -136,7 +137,8 @@ public sealed class ScanOrchestrator
         var name = Path.GetFileName(f);
         bool isZip = ArchiveScanner.IsArchive(f);
         bool isOffice = OfficeMacroScanner.IsOfficeFile(f);
-        bool relevant = isZip || isOffice || HashScanner.ShouldScan(f) || HeuristicScanner.HasRlo(name) || name.Equals("autorun.inf", StringComparison.OrdinalIgnoreCase);
+        bool isPdf = PdfScanner.IsPdf(f);
+        bool relevant = isZip || isOffice || isPdf || HashScanner.ShouldScan(f) || HeuristicScanner.HasRlo(name) || name.Equals("autorun.inf", StringComparison.OrdinalIgnoreCase);
         if (!relevant) return;
         string? sig = null;
         try { sig = Sig(f); if (_cachePath != null && _cache.TryGetValue(f, out var c) && c == sig) return; } catch { return; }
@@ -148,12 +150,19 @@ public sealed class ScanOrchestrator
             return;
         }
         var h = _hash.ScanFile(f);
-        if (h != null) { results.Add(h); return; }
+        if (h != null) { results.Add(WithZone(h, f)); return; }
         if (isOffice)
         {
             bool oany = false;
-            foreach (var d in _office.ScanFile(f)) { results.Add(d); oany = true; }
+            foreach (var d in _office.ScanFile(f)) { results.Add(WithZone(d, f)); oany = true; }
             if (!oany && sig != null) _cache[f] = sig;
+            return;
+        }
+        if (isPdf)
+        {
+            bool pany = false;
+            foreach (var d in _pdf.ScanFile(f)) { results.Add(WithZone(d, f)); pany = true; }
+            if (!pany && sig != null) _cache[f] = sig;
             return;
         }
         // Chế độ nhanh: DLL/SYS chỉ kiểm tra hash (chữ ký + YARA từng DLL quá tốn thời gian)
@@ -162,15 +171,24 @@ public sealed class ScanOrchestrator
         bool any = false;
         if (deep)
         {
-            foreach (var d in _heur.ScanFile(f)) { results.Add(d); any = true; }
+            foreach (var d in _heur.ScanFile(f)) { results.Add(WithZone(d, f)); any = true; }
             bool yaraHit = false;
-            if (_yara != null) foreach (var d in _yara.ScanFile(f)) { results.Add(d); any = true; yaraHit = true; }
+            if (_yara != null) foreach (var d in _yara.ScanFile(f)) { results.Add(WithZone(d, f)); any = true; yaraHit = true; }
             if (!yaraHit && _amsi != null)
             {
                 var ad = _amsi.ScanFile(f);
-                if (ad != null) { results.Add(ad); any = true; }
+                if (ad != null) { results.Add(WithZone(ad, f)); any = true; }
             }
+            if (!_lite) foreach (var d in AdsScanner.ScanFile(f, _wl)) { results.Add(d); any = true; }
         }
         if (!any && sig != null) _cache[f] = sig;
+    }
+
+    private static Detection WithZone(Detection d, string filePath)
+    {
+        var host = AdsScanner.ReadZoneHostUrl(filePath);
+        if (string.IsNullOrEmpty(host)) return d;
+        var detail = string.IsNullOrEmpty(d.Detail) ? $"Nguồn tải: {host}" : $"{d.Detail} | Nguồn tải: {host}";
+        return d with { Detail = detail };
     }
 }

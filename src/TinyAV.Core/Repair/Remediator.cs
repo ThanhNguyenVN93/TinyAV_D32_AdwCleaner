@@ -16,7 +16,8 @@ public sealed class Remediator
         (d.Kind == DetectionKind.Persistence &&
          (d.Name.StartsWith("Persistence.Run.") || d.Name == "PUP.BlockedSigner" || d.Name == "PUP.BlockedSigner.Service" || d.Name == "Persistence.Service.UnsignedUserDir" || d.Name.StartsWith("Persistence.Winlogon.") || d.Name.StartsWith("Persistence.WMI.") || d.Name == "Persistence.Task.UserDir" || d.Name.StartsWith("Persistence.IFEO.") || d.Name == "Persistence.AppInitDll" || d.Name == "Persistence.ShellExt.UnsignedUserDir" || d.Name == "PUP.KnownRegistry"))
         || (d.Kind == DetectionKind.Browser && (d.Name == "Browser.ForcedPolicy" || d.Name == "PUP.BrowserExtension" || d.Name == "PUP.BrowserExtension.Reg" || d.Name == "Browser.SuspiciousSideloadExt" || d.Name == "Browser.RiskyThirdPartyExt" || d.Name == "Browser.HijackedPref" || d.Name == "Browser.FirefoxHijackedPref"))
-        || d.Name == "Office.Macro.Suspicious";
+        || d.Name == "Office.Macro.Suspicious"
+        || d.Name == "ADS.HiddenPayload";
 
     public RemediationResult Fix(Detection d)
     {
@@ -48,6 +49,8 @@ public sealed class Remediator
                 var (ok, msg) = OfficeMacroScanner.SanitizeOpenXml(d.Target, _backupDir);
                 return new(ok, msg);
             }
+            if (d.Name == "ADS.HiddenPayload")
+                return AdsScanner.DeleteStream(d.Target) ? new(true, "Đã xóa luồng ẩn NTFS ADS") : new(false, "Không xóa được luồng ADS");
             if (d.Name == "PUP.KnownRegistry")
                 return new(false, "Khóa registry PUP: kiểm tra thủ công (tab Cứu hộ → Browser Policies nếu là policy)");
 

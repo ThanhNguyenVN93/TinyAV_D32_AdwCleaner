@@ -458,6 +458,10 @@ public sealed class MainForm : Form
         var netBtn = UiKit.Btn("Cập nhật & Chặn C2 Firewall", async (_, _) => await UpdateAndBlockC2(), false, 230);
         var netUnblockBtn = UiKit.Btn("Gỡ chặn C2 Firewall", (_, _) => { TinyAV.Core.Network.NetworkGuard.RemoveFirewallBlock(); MessageBox.Show(this, "Đã gỡ các rule TinyAV-Block-C2.", "Network Guard"); }, false, 175);
         var netRow = UiKit.Row(netBtn, netUnblockBtn);
+        var svcInstallBtn = UiKit.Btn("Cài & Bật Service 24/7", (_, _) => ManageService("install-start"), false, 195);
+        var svcStopBtn = UiKit.Btn("Dừng & Gỡ Service", (_, _) => ManageService("stop-delete"), false, 165);
+        var svcStatBtn = UiKit.Btn("Trạng thái Service", (_, _) => ManageService("status"), false, 155);
+        var svcRow = UiKit.Row(svcInstallBtn, svcStopBtn, svcStatBtn);
         var saveKey = UiKit.Btn("Lưu API key", (_, _) =>
         {
             switch ((string)provBox.SelectedItem!) { case "VirusTotal": keys.VirusTotal = keyBox.Text.Trim(); break; case "MetaDefender": keys.MetaDefender = keyBox.Text.Trim(); break; default: keys.OpenTip = keyBox.Text.Trim(); break; }
@@ -475,7 +479,7 @@ public sealed class MainForm : Form
             new Label { Text = "SHA-256 gói DB (tùy chọn, khuyến nghị):", AutoSize = true, Margin = new Padding(0, 6, 0, 2) }, _shaBox,
             new Panel { Height = 6, Width = 10 }, upd,
             Sec("2. Bảo vệ thời gian thực & Hành vi"), _watchChk, note, amsiChk, behChk, canChk,
-            Sec("3. Mạng C2 & Tích hợp hệ thống"), netRow, shellChk,
+            Sec("3. Mạng C2 & Tích hợp hệ thống"), netRow, svcRow, shellChk,
             Sec("4. Tra hash trên đám mây (chỉ gửi SHA-256)"), cloudRow, cloudChk });
         p.Controls.Add(flow);
         return p;
@@ -489,6 +493,40 @@ public sealed class MainForm : Form
         if (_app.Settings.BehaviorMonitor) on.Add("ETW");
         if (_app.Settings.CanaryGuard) on.Add("Canary");
         _guardBadge.Text = on.Count > 0 ? "Đang bật:\n" + string.Join(" • ", on) : "Chế độ: Quét theo yêu cầu";
+    }
+
+    private void ManageService(string action)
+    {
+        var svcExe = Path.Combine(_app.BaseDir, "tinyav-svc.exe");
+        if (action == "install-start" && !File.Exists(svcExe))
+        { MessageBox.Show(this, $"Không thấy {svcExe}.", "TinyAV Service", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        if (action != "status" && !Program.IsAdmin())
+        { MessageBox.Show(this, "Cần chạy TinyAV với quyền Admin (tab Cứu hộ hệ thống → Chạy lại với quyền Admin).", "TinyAV Service", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+
+        static (int Code, string Out) Sc(string a)
+        {
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("sc.exe", a) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
+            p?.WaitForExit(15000);
+            var txt = ((p?.StandardOutput.ReadToEnd() ?? "") + "\n" + (p?.StandardError.ReadToEnd() ?? "")).Trim();
+            return (p?.ExitCode ?? -1, txt);
+        }
+
+        if (action == "status")
+        {
+            var (c, o) = Sc("query TinyAVService");
+            MessageBox.Show(this, c == 0 ? o : "Service chưa được cài đặt.", "Trạng thái TinyAVService");
+            return;
+        }
+        if (action == "install-start")
+        {
+            Sc($"create TinyAVService binPath= \"{svcExe}\" start= auto DisplayName= \"TinyAV Protection Service\"");
+            var (c, o) = Sc("start TinyAVService");
+            MessageBox.Show(this, c == 0 ? "Đã cài & khởi động TinyAVService (chạy nền 24/7)." : o, "TinyAV Service");
+            return;
+        }
+        Sc("stop TinyAVService");
+        var (dc, doOut) = Sc("delete TinyAVService");
+        MessageBox.Show(this, dc == 0 ? "Đã dừng & gỡ TinyAVService." : doOut, "TinyAV Service");
     }
 
     private async Task UpdateAndBlockC2()
