@@ -34,7 +34,7 @@ public sealed class Watcher : IDisposable
     {
         try
         {
-            if (!Ext.Contains(Path.GetExtension(path))) return;
+            if (!Ext.Contains(Path.GetExtension(path)) && !ArchiveScanner.IsArchive(path)) return;
             await Task.Delay(200); // chờ file ghi xong
             for (int i = 0; i < 10 && IsLocked(path); i++) await Task.Delay(300);
             var (orch, db) = _app.CreateOrchestrator();

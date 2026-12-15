@@ -300,7 +300,11 @@ public static class DbBuilder
         var bloom = BloomFilter.ForCapacity(hashes.Count);
         foreach (var h in hashes) bloom.Add(HexToBytes(h));
         bloom.Save(Path.Combine(o.OutDir, "bloom.bin"));
-        log($"{hashes.Count} SHA-256, {md5s.Count} MD5, bloom m={bloom.NumBits} k={bloom.K} ({bloom.NumBits / 8 / 1024} KB)");
+
+        var bloomMd5 = BloomFilter.ForCapacity(md5s.Count);
+        foreach (var m in md5s) bloomMd5.Add(HexToBytes(m.Key.Md5));
+        bloomMd5.Save(Path.Combine(o.OutDir, "bloom_md5.bin"));
+        log($"{hashes.Count} SHA-256, {md5s.Count} MD5, bloom={(bloom.NumBits + bloomMd5.NumBits) / 8 / 1024} KB");
 
         var indp = Path.Combine(o.OutDir, "adw_indicators.json");
         var ind = AdwIndicators.Load(File.Exists(indp) ? indp : null);   // đã gộp built-in
@@ -336,7 +340,7 @@ public static class DbBuilder
         ind.Version = BuiltinIndicators.Version + (o.IndicatorsSource != null || extUrls.Count > 0 ? "+ext" : "");
         File.WriteAllText(indp, System.Text.Json.JsonSerializer.Serialize(ind, new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }), new UTF8Encoding(false));
         log($"Indicators: {ind.Paths.Count} đường dẫn, {ind.RegistryKeys.Count} khóa registry, {ind.BrowserExtensions.Count} extension, {ind.BlockedSigners.Count} signer.");
-        var names = new List<string> { "threat_hashes.sqlite", "bloom.bin", "adw_indicators.json" };
+        var names = new List<string> { "threat_hashes.sqlite", "bloom.bin", "bloom_md5.bin", "adw_indicators.json" };
 
         if (o.Yara || o.YaraDir != null || o.YaraExtra || o.YaraForge || o.YaraUrls.Count > 0)
         {

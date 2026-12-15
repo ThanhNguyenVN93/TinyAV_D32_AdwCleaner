@@ -9,9 +9,10 @@ public sealed class ThreatDb : IDisposable
 {
     private readonly SqliteConnection _conn;
     private readonly BloomFilter? _bloom;
+    private readonly BloomFilter? _bloomMd5;
     private readonly object _lock = new(); // SqliteConnection không thread-safe; quét song song gọi Lookup từ nhiều luồng
 
-    public ThreatDb(string sqlitePath, string? bloomPath = null)
+    public ThreatDb(string sqlitePath, string? bloomPath = null, string? bloomMd5Path = null)
     {
         SqliteInit.Ensure();
         _conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = sqlitePath, Mode = SqliteOpenMode.ReadWriteCreate }.ToString());
@@ -19,6 +20,8 @@ public sealed class ThreatDb : IDisposable
         Exec("CREATE TABLE IF NOT EXISTS hashes_md5 (md5 TEXT NOT NULL, size INTEGER NOT NULL, family TEXT, source TEXT, PRIMARY KEY (md5, size)) WITHOUT ROWID");
         Exec("CREATE TABLE IF NOT EXISTS hashes (sha256 TEXT PRIMARY KEY, family TEXT, source TEXT, severity INTEGER DEFAULT 2) WITHOUT ROWID");
         if (bloomPath != null && File.Exists(bloomPath)) _bloom = BloomFilter.Load(bloomPath);
+        bloomMd5Path ??= bloomPath != null ? Path.Combine(Path.GetDirectoryName(bloomPath) ?? "", "bloom_md5.bin") : null;
+        if (bloomMd5Path != null && File.Exists(bloomMd5Path)) _bloomMd5 = BloomFilter.Load(bloomMd5Path);
     }
 
     private void Exec(string sql) { using var c = _conn.CreateCommand(); c.CommandText = sql; c.ExecuteNonQuery(); }
@@ -78,6 +81,7 @@ public sealed class ThreatDb : IDisposable
 
     public HashInfo? LookupMd5(byte[] md5, long size)
     {
+        if (_bloomMd5 != null && !_bloomMd5.Contains(md5)) return null;
         string hex = TinyAV.Core.Compat.ToHex(md5).ToLowerInvariant();
         lock (_lock)
         {

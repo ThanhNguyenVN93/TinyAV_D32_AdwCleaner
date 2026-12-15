@@ -7,8 +7,9 @@ namespace TinyAV.UI;
 
 public sealed class AppSettings
 {
+    public const string DefaultUpdateUrl = "https://github.com/ThanhNguyenVN93/TinyAV_D32_AdwCleaner/releases/download/db-latest/tinyav-db.zip";
     public bool WatcherEnabled { get; set; }
-    public string UpdateUrl { get; set; } = "";
+    public string UpdateUrl { get; set; } = DefaultUpdateUrl;
     public string UpdateSha256 { get; set; } = "";
     public bool CloudVerify { get; set; }
     public bool AmsiFallback { get; set; } = true;
@@ -30,6 +31,7 @@ public sealed class AppServices
         Whitelist = new WhitelistManager(Path.Combine(BaseDir, "whitelist.json"));
         Quarantine = new QuarantineManager(Path.Combine(BaseDir, "Quarantine"), Whitelist);
         Settings = File.Exists(SettingsFile) ? JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsFile)) ?? new() : new();
+        if (string.IsNullOrWhiteSpace(Settings.UpdateUrl)) Settings.UpdateUrl = AppSettings.DefaultUpdateUrl;
     }
 
     public void SaveSettings() => File.WriteAllText(SettingsFile, JsonSerializer.Serialize(Settings, new JsonSerializerOptions { WriteIndented = true }));

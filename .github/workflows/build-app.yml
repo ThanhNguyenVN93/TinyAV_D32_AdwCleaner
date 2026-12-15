@@ -1,0 +1,51 @@
+name: Build & Publish TinyAV App
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'build/**'
+      - 'Directory.Build.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-app:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Run unit tests
+        run: dotnet test tests\TinyAV.Tests\TinyAV.Tests.csproj -c Release
+
+      - name: Build Release executables
+        shell: pwsh
+        run: |
+          dotnet build src\TinyAV.UI\TinyAV.UI.csproj -c Release -o _out_ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build src\TinyAV.Cli\TinyAV.Cli.csproj -c Release -o _out_cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force app_dist, release_out | Out-Null
+          Copy-Item _out_ui\TinyAV.exe app_dist\ -Force
+          Copy-Item _out_cli\tinyav-cli.exe app_dist\ -Force
+          if (Test-Path _out_ui\e_sqlite3.dll) { Copy-Item _out_ui\e_sqlite3.dll app_dist\ -Force }
+          Compress-Archive -Path app_dist\* -DestinationPath release_out\TinyAV-win-x64.zip -Force
+          $hash = (Get-FileHash release_out\TinyAV-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  TinyAV-win-x64.zip" | Set-Content release_out\TinyAV-win-x64.zip.sha256 -NoNewline
+
+      - name: Publish App Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: app-latest
+          name: TinyAV App (Latest)
+          files: |
+            release_out/TinyAV-win-x64.zip
+            release_out/TinyAV-win-x64.zip.sha256

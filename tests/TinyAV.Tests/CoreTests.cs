@@ -600,4 +600,42 @@ public class FallbackAndRemediationTests
         }
         finally { try { Directory.Delete(root, true); } catch { } }
     }
+
+    [Fact]
+    public void ThreatDb_Md5BloomFilter_And_ArchiveExtensions()
+    {
+        Assert.True(ArchiveScanner.IsArchive("a.zip"));
+        Assert.True(ArchiveScanner.IsArchive("a.7z"));
+        Assert.True(ArchiveScanner.IsArchive("a.rar"));
+        Assert.True(ArchiveScanner.IsArchive("a.tar.gz"));
+        Assert.False(ArchiveScanner.IsArchive("a.txt"));
+
+        var root = Path.Combine(Path.GetTempPath(), "tav_md5b_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var payload = Encoding.UTF8.GetBytes("md5-bloom-test-payload");
+            byte[] md5;
+            using (var m = System.Security.Cryptography.MD5.Create()) md5 = m.ComputeHash(payload);
+            var md5Hex = BitConverter.ToString(md5).Replace("-", "").ToLowerInvariant();
+
+            var dbPath = Path.Combine(root, "threat.sqlite");
+            var bloomShaPath = Path.Combine(root, "bloom.bin");
+            var bloomMd5Path = Path.Combine(root, "bloom_md5.bin");
+
+            var bf = TinyAV.Core.Db.BloomFilter.ForCapacity(1);
+            bf.Add(md5);
+            bf.Save(bloomMd5Path);
+
+            using (var db = new TinyAV.Core.Db.ThreatDb(dbPath))
+                db.InsertMd5Many(new[] { (md5Hex, (long)payload.Length, (string?)"Test.Md5Bloom", (string?)"ClamAV") });
+
+            using var dbWithBloom = new TinyAV.Core.Db.ThreatDb(dbPath, bloomShaPath, bloomMd5Path);
+            var hit = dbWithBloom.LookupMd5(md5, payload.Length);
+            Assert.NotNull(hit);
+            Assert.Equal("Test.Md5Bloom", hit!.Family);
+            Assert.Null(dbWithBloom.LookupMd5(new byte[16], 123));
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
 }

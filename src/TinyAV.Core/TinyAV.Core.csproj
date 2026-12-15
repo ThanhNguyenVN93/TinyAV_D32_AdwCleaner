@@ -13,6 +13,7 @@
     <PackageReference Include="SQLitePCLRaw.provider.dynamic_cdecl" Version="2.1.11" />
     <PackageReference Include="System.Text.Json" Version="9.0.0" />
     <PackageReference Include="System.Reflection.Metadata" Version="9.0.0" />
+    <PackageReference Include="SharpCompress" Version="0.38.0" />
     <Reference Include="System.Management" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.Net.Http" />
