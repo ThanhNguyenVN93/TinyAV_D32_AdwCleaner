@@ -239,6 +239,7 @@ public sealed class MainForm : Form
         foreach (var d in _found)
         {
             var it = new ListViewItem(new[] { d.Severity.ToString(), d.Name, d.Target, d.Detail ?? "" }) { Tag = d,
+                Checked = d.Severity >= Severity.Warning,
                 ForeColor = d.Severity == Severity.Critical ? Color.Firebrick : d.Severity == Severity.Warning ? Color.DarkOrange : Color.DimGray };
             _results.Items.Add(it);
         }

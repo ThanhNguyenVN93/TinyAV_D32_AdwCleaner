@@ -11,6 +11,7 @@ public static class ProcessScanner
     public static List<string> RunningImages()
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
         foreach (var p in Process.GetProcesses())
         {
             try
@@ -18,6 +19,13 @@ public static class ProcessScanner
                 if (p.Id <= 4) continue;
                 var path = p.MainModule?.FileName;
                 if (!string.IsNullOrEmpty(path) && File.Exists(path)) set.Add(path!);
+                foreach (ProcessModule m in p.Modules)
+                {
+                    var mp = m.FileName;
+                    if (string.IsNullOrEmpty(mp) || mp.StartsWith(winDir, StringComparison.OrdinalIgnoreCase) || WhitelistManager.IsKnownDevToolPath(mp))
+                        continue;
+                    if (File.Exists(mp)) set.Add(mp);
+                }
             }
             catch { /* tiến trình bảo vệ / 64-bit khác: bỏ qua */ }
             finally { p.Dispose(); }

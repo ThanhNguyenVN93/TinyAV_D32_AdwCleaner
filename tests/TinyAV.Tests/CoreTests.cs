@@ -802,4 +802,14 @@ public class FallbackAndRemediationTests
         }
         finally { try { Directory.Delete(root, true); } catch { } }
     }
+
+    [Fact]
+    public void ProcessScanner_Includes_NonWindowsLoadedDlls()
+    {
+        var imgs = ProcessScanner.RunningImages();
+        Assert.NotEmpty(imgs);
+        Assert.Contains(imgs, p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase));
+        var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
+        Assert.DoesNotContain(imgs, p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && p.StartsWith(winDir, StringComparison.OrdinalIgnoreCase));
+    }
 }
