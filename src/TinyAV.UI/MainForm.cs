@@ -581,8 +581,11 @@ public sealed class MainForm : Form
         if (!Uri.TryCreate(_app.Settings.UpdateUrl, UriKind.Absolute, out var u) || (u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "file"))
         { MessageBox.Show(this, "Nhập URL hợp lệ (https://...).", "Update DB"); return; }
         _dbLabel.Text = "Đang tải DB…";
+        bool wasWatching = _watcher.Running;
+        if (wasWatching) _watcher.Stop();
         try { await DbUpdater.UpdateAsync(_app.Settings.UpdateUrl, _app.Settings.UpdateSha256, _app.DbDir); MessageBox.Show(this, "Cập nhật DB thành công.", "Update DB"); }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Update DB thất bại", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch (Exception ex) { TinyAV.Core.AppLog.Error("Update DB", ex); MessageBox.Show(this, ex.Message, "Update DB thất bại", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        finally { if (wasWatching && _watchChk.Checked) _watcher.Start(); }
         _dbLabel.Text = _app.DbVersionText();
     }
 

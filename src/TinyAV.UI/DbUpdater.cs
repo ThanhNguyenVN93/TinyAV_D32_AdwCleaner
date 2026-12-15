@@ -48,6 +48,9 @@ public static class DbUpdater
                 }
             }
             Directory.CreateDirectory(dbDir);
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
             foreach (var f in Directory.GetFiles(stage))
             {
                 var dest = Path.Combine(dbDir, Path.GetFileName(f));

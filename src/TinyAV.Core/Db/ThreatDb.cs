@@ -107,5 +107,5 @@ public sealed class ThreatDb : IDisposable
         }
     }
 
-    public void Dispose() { lock (_lock) _conn.Dispose(); }
+    public void Dispose() { lock (_lock) { _conn.Dispose(); SqliteConnection.ClearPool(_conn); } }
 }
