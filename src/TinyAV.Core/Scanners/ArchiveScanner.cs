@@ -38,10 +38,13 @@ public sealed class ArchiveScanner
             using var fs = new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var zip = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: false);
             int scanned = 0;
+            bool skipYara = WhitelistManager.IsKnownDevToolPath(zipPath);
             foreach (var entry in zip.Entries)
             {
                 if (string.IsNullOrEmpty(entry.Name)) continue;
                 if (entry.Length <= 0 || entry.Length > MaxEntryBytes) continue;
+                var fullLower = entry.FullName.Replace('\\', '/').ToLowerInvariant();
+                if (fullLower.Contains("/doc/html/") || fullLower.StartsWith("doc/html/")) continue;
 
                 var entryName = entry.Name;
                 bool relevant = HashScanner.ShouldScan(entryName) || AmsiScanner.ShouldScan(entryName)
@@ -62,7 +65,7 @@ public sealed class ArchiveScanner
                 if (hd != null) { found.Add(hd); continue; }
 
                 bool yaraHit = false;
-                if (_yara != null)
+                if (!skipYara && _yara != null)
                 {
                     foreach (var yd in _yara.ScanBytes(data, zipPath, entry.FullName))
                     {

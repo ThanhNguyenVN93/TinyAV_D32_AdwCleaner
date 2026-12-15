@@ -16,6 +16,7 @@ scancache.txt
 whitelist.json
 settings.json
 cloud.dat
+key.txt
 *.sqlite
 *.db
 *.cvd
