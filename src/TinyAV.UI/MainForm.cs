@@ -417,12 +417,13 @@ public sealed class MainForm : Form
         var procNetBtn = UiKit.Btn("Tiến trình && Mạng…", (_, _) => OpenProcessNetViewer(), false, 165);
         var autorunBtn = UiKit.Btn("Quản lý Khởi động…", (_, _) => OpenAutorunManager(), false, 165);
         var healthBtn = UiKit.Btn("Kiểm tra bảo mật…", (_, _) => OpenHealthCheck(), false, 160);
+        var inspectBtn = UiKit.Btn("Soi file…", (_, _) => OpenFileInspector(), false, 105);
         var randBtn = UiKit.Btn("Chạy tên ngẫu nhiên", (_, _) => LaunchRandomName(), false, 165);
         var adminBtn = UiKit.Btn("Chạy lại với quyền Admin", (_, _) => Elevate(), false, 210);
         adminBtn.Visible = !Program.IsAdmin();
         _log = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle };
         var usbRow = UiKit.Row(new Label { Text = "Ổ đĩa:", AutoSize = true, Margin = new Padding(0, 8, 6, 0) }, _drives, usbBtn);
-        var toolsRow = UiKit.Row(procNetBtn, autorunBtn, healthBtn, randBtn, adminBtn);
+        var toolsRow = UiKit.Row(procNetBtn, autorunBtn, healthBtn, inspectBtn, randBtn, adminBtn);
         p.Controls.Add(_log); p.Controls.Add(toolsRow); p.Controls.Add(UiKit.Row(runBtn, rollbackBtn)); p.Controls.Add(usbRow); p.Controls.Add(_repairChecks);
         p.Controls.Add(UiKit.Title("Cứu hộ hệ thống"));
         _log.BringToFront();
@@ -585,7 +586,9 @@ public sealed class MainForm : Form
         }, true, 140);
         Button? appUpdBtn = null;
         appUpdBtn = UiKit.Btn("Kiểm tra cập nhật App", async (_, _) => await CheckAndUpdateAppAsync(appUpdBtn!), false, 185);
-        var updRow = UiKit.Row(upd, appUpdBtn, saveAllBtn);
+        var cfgExportBtn = UiKit.Btn("Xuất cấu hình…", (_, _) => ExportConfig(), false, 145);
+        var cfgImportBtn = UiKit.Btn("Nhập cấu hình…", (_, _) => ImportConfig(), false, 145);
+        var updRow = UiKit.Row(upd, appUpdBtn, saveAllBtn, cfgExportBtn, cfgImportBtn);
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(0, 0, 12, 16) };
         flow.Controls.AddRange(new Control[] { UiKit.Title("Cài đặt && Cơ sở dữ liệu"),
             Sec("1. Cơ sở dữ liệu"), _dbLabel,
@@ -687,6 +690,36 @@ public sealed class MainForm : Form
     {
         using var dlg = new HealthCheckForm(_app);
         dlg.ShowDialog(this);
+    }
+
+    private void OpenFileInspector()
+    {
+        using var dlg = new FileInspectorForm(_app);
+        dlg.ShowDialog(this);
+    }
+
+    private void ExportConfig()
+    {
+        using var dlg = new SaveFileDialog { Title = "Xuất cấu hình & Whitelist", Filter = "Zip (*.zip)|*.zip", FileName = $"tinyav_config_{DateTime.Now:yyyyMMdd}.zip" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            int n = _app.ExportConfigZip(dlg.FileName);
+            MessageBox.Show(this, $"Đã xuất {n} file cấu hình ra:\n{dlg.FileName}", "Xuất cấu hình");
+        }
+        catch (Exception ex) { TinyAV.Core.AppLog.Error("ExportConfig", ex); MessageBox.Show(this, ex.Message, "Lỗi xuất cấu hình", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+    }
+
+    private void ImportConfig()
+    {
+        using var dlg = new OpenFileDialog { Title = "Nhập cấu hình & Whitelist (.zip)", Filter = "Zip (*.zip)|*.zip" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            int n = _app.ImportConfigZip(dlg.FileName);
+            MessageBox.Show(this, $"Đã nhập {n} file cấu hình. Một số tùy chọn sẽ áp dụng đầy đủ khi mở lại tab hoặc khởi động lại TinyAV.", "Nhập cấu hình");
+        }
+        catch (Exception ex) { TinyAV.Core.AppLog.Error("ImportConfig", ex); MessageBox.Show(this, ex.Message, "Lỗi nhập cấu hình", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
     private async Task CheckAndUpdateAppAsync(Button btn)

@@ -71,7 +71,11 @@ public static class MemoryScanner
             catch { }
             finally { p.Dispose(); }
         }
-        return hits.OrderByDescending(h => h.HasPeHeader).ThenByDescending(h => h.RegionSize).ToList();
+        var sorted = hits.OrderByDescending(h => h.HasPeHeader).ThenByDescending(h => h.RegionSize).ToList();
+        AppLog.Info($"MemoryScanner: quét xong, {sorted.Count} vùng MEM_PRIVATE+RWX đáng ngờ");
+        foreach (var hit in sorted.Take(20))
+            AppLog.Warn($"  [RAM] {hit.ProcessName} (PID {hit.Pid}) @ 0x{hit.BaseAddress:X} ({hit.RegionSize} bytes) | {hit.Kind} | {hit.ExePath ?? "?"}");
+        return sorted;
     }
 
     public static void ScanProcess(int pid, string name, string? exePath, List<MemoryHit> hits, int maxHits = 5)

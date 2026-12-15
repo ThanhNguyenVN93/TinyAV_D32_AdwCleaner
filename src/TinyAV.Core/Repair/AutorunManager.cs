@@ -136,6 +136,7 @@ public static class AutorunManager
                 using var k = RegistryBackup.HiveOf(hive).OpenSubKey(sub, true);
                 if (k == null) return new(false, "Không mở được khóa Registry (cần Admin cho HKLM)");
                 k.DeleteValue(e.Name, false);
+                AppLog.Info($"AutorunManager: xóa Registry Run [{e.Location}\\{e.Name}] ({e.Command})");
                 return new(true, $"Đã xóa mục khởi động '{e.Name}' (có backup)");
             }
 
@@ -145,6 +146,7 @@ public static class AutorunManager
                 if (!File.Exists(full)) return new(false, "File Startup không còn tồn tại");
                 var dest = Path.Combine(backupDir, $"startup_{DateTime.Now:yyyyMMdd_HHmmss}_{e.Name}");
                 File.Move(full, dest);
+                AppLog.Info($"AutorunManager: chuyển Startup '{full}' → '{dest}'");
                 return new(true, $"Đã chuyển '{e.Name}' vào thư mục backup");
             }
 
@@ -160,7 +162,9 @@ public static class AutorunManager
                     p1?.WaitForExit(10000);
                 using var p2 = Process.Start(new ProcessStartInfo("sc.exe", $"delete \"{e.Name}\"") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
                 p2?.WaitForExit(10000);
-                return (p2?.ExitCode ?? -1) == 0
+                var ok = (p2?.ExitCode ?? -1) == 0;
+                AppLog.Info($"AutorunManager: xóa Service '{e.Name}' -> ok={ok}");
+                return ok
                     ? new(true, $"Đã dừng & xóa Service '{e.Name}' (có backup)")
                     : new(false, $"Không xóa được Service '{e.Name}' (cần quyền Admin)");
             }

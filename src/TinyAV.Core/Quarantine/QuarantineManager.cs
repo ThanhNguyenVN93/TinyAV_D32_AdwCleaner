@@ -148,6 +148,7 @@ public sealed class QuarantineManager
         }
         catch { }
         File.Delete(path);
+        AppLog.Info($"ShredFile: đã ghi đè 2 lượt & xóa vĩnh viễn '{path}'");
     }
 
     public void DeletePermanently(string id)

@@ -1,4 +1,6 @@
+using System.IO.Compression;
 using System.Text.Json;
+using TinyAV.Core;
 using TinyAV.Core.Db;
 using TinyAV.Core.Quarantine;
 using TinyAV.Core.Scanners;
@@ -45,6 +47,41 @@ public sealed class AppServices
     }
 
     public void SaveSettings() => File.WriteAllText(SettingsFile, JsonSerializer.Serialize(Settings, new JsonSerializerOptions { WriteIndented = true }));
+
+    public int ExportConfigZip(string zipPath)
+    {
+        SaveSettings();
+        if (File.Exists(zipPath)) File.Delete(zipPath);
+        int count = 0;
+        using var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create);
+        foreach (var name in new[] { "settings.json", "whitelist.json" })
+        {
+            var p = Path.Combine(BaseDir, name);
+            if (File.Exists(p)) { zip.CreateEntryFromFile(p, name); count++; }
+        }
+        AppLog.Info($"Config Export: đã xuất {count} file cấu hình/whitelist → {zipPath}");
+        return count;
+    }
+
+    public int ImportConfigZip(string zipPath)
+    {
+        int count = 0;
+        using (var zip = ZipFile.OpenRead(zipPath))
+        {
+            foreach (var e in zip.Entries)
+            {
+                var name = Path.GetFileName(e.FullName);
+                if (name is not ("settings.json" or "whitelist.json")) continue;
+                e.ExtractToFile(Path.Combine(BaseDir, name), true);
+                count++;
+            }
+        }
+        if (File.Exists(SettingsFile))
+            Settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsFile)) ?? new();
+        if (string.IsNullOrWhiteSpace(Settings.UpdateUrl)) Settings.UpdateUrl = AppSettings.DefaultUpdateUrl;
+        AppLog.Info($"Config Import: đã nhập {count} file từ {zipPath}");
+        return count;
+    }
 
     public AdwIndicators Indicators => AdwIndicators.Load(Path.Combine(DbDir, "adw_indicators.json"));
 

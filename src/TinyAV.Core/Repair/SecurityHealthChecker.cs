@@ -67,6 +67,7 @@ public static class SecurityHealthChecker
                         if (k == null) return new(false, "Cần quyền Admin");
                         k.SetValue("EnableLUA", 1, RegistryValueKind.DWord);
                     }
+                    AppLog.Info("SecurityHealth: đã bật lại UAC (EnableLUA=1)");
                     return new(true, "Đã bật lại UAC (EnableLUA=1)");
 
                 case "SmartScreen":
@@ -77,6 +78,7 @@ public static class SecurityHealthChecker
                         if (k == null) return new(false, "Cần quyền Admin");
                         k.SetValue("SmartScreenEnabled", "Warn", RegistryValueKind.String);
                     }
+                    AppLog.Info("SecurityHealth: đã bật lại SmartScreen (Warn)");
                     return new(true, "Đã bật lại SmartScreen (Warn)");
 
                 case "DefenderPolicy":
@@ -87,6 +89,7 @@ public static class SecurityHealthChecker
                         k1?.DeleteValue("DisableAntiSpyware", false);
                     using (var k2 = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection", true))
                         k2?.DeleteValue("DisableRealtimeMonitoring", false);
+                    AppLog.Info("SecurityHealth: đã gỡ policy chặn Windows Defender");
                     return new(true, "Đã gỡ policy chặn Windows Defender");
 
                 case "Firewall":
@@ -98,6 +101,7 @@ public static class SecurityHealthChecker
                         k?.SetValue("EnableFirewall", 1, RegistryValueKind.DWord);
                     }
                     bk.Save("health_firewall");
+                    AppLog.Info("SecurityHealth: đã bật lại Windows Firewall (3 profiles)");
                     return new(true, "Đã bật lại Windows Firewall cho cả 3 profile");
 
                 case "SMBv1":
@@ -106,6 +110,7 @@ public static class SecurityHealthChecker
                     bk.Save("health_smbv1");
                     using (var k = Registry.LocalMachine.CreateSubKey(smbSub, true))
                         k?.SetValue("SMB1", 0, RegistryValueKind.DWord);
+                    AppLog.Info("SecurityHealth: đã tắt SMBv1 (SMB1=0)");
                     return new(true, "Đã tắt SMBv1 (SMB1=0)");
 
                 default:
