@@ -719,4 +719,47 @@ public class FallbackAndRemediationTests
         }
         finally { try { Directory.Delete(root, true); } catch { } }
     }
+
+    [Fact]
+    public void OfficeMacroScanner_Detects_And_SanitizesOpenXml()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "tav_off_" + Guid.NewGuid().ToString("N"));
+        var bkDir = Path.Combine(root, "bk");
+        Directory.CreateDirectory(root);
+        var docm = Path.Combine(root, "invoice.docm");
+        try
+        {
+            using (var z = System.IO.Compression.ZipFile.Open(docm, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                void WriteEntry(string name, string content)
+                {
+                    var e = z.CreateEntry(name);
+                    using var sw = new StreamWriter(e.Open(), Encoding.UTF8);
+                    sw.Write(content);
+                }
+                WriteEntry("[Content_Types].xml",
+                    """<?xml version="1.0" encoding="utf-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.ms-word.document.macroEnabled.main+xml"/><Override PartName="/word/vbaProject.bin" ContentType="application/vnd.ms-office.vbaProject"/></Types>""");
+                WriteEntry("word/_rels/document.xml.rels",
+                    """<?xml version="1.0" encoding="utf-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/></Relationships>""");
+                WriteEntry("word/document.xml", "<w:document>Important Contract</w:document>");
+                WriteEntry("word/vbaProject.bin", "Sub AutoOpen(): CreateObject(\"WScript.Shell\").Run \"powershell -enc AAAA\": End Sub");
+            }
+
+            var scanner = new OfficeMacroScanner(new WhitelistManager());
+            var hits = scanner.ScanFile(docm).ToList();
+            Assert.Single(hits);
+            Assert.Equal("Office.Macro.Suspicious", hits[0].Name);
+            Assert.True(Remediator.CanHandle(hits[0]));
+
+            var rr = new Remediator(bkDir).Fix(hits[0]);
+            Assert.True(rr.Success);
+            Assert.Empty(scanner.ScanFile(docm));
+            Assert.Single(Directory.GetFiles(bkDir, "office_*"));
+
+            using var cleanedZip = System.IO.Compression.ZipFile.OpenRead(docm);
+            Assert.Null(cleanedZip.GetEntry("word/vbaProject.bin"));
+            Assert.NotNull(cleanedZip.GetEntry("word/document.xml"));
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
 }

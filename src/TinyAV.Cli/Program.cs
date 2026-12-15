@@ -82,7 +82,7 @@ switch (pos[0])
             Console.WriteLine("Đã xuất báo cáo HTML: " + args[ri + 1]);
         }
         if (clean)
-            foreach (var d in found.Where(x => File.Exists(x.Target) && x.Kind is DetectionKind.Hash or DetectionKind.Heuristic or DetectionKind.Usb or DetectionKind.Yara or DetectionKind.Amsi))
+            foreach (var d in found.Where(x => !Remediator.CanHandle(x) && File.Exists(x.Target) && x.Kind is DetectionKind.Hash or DetectionKind.Heuristic or DetectionKind.Usb or DetectionKind.Yara or DetectionKind.Amsi))
             {
                 try { var it = qm.Quarantine(d.Target, d.Name); Console.WriteLine($"  -> cách ly {d.Target} (id {it.Id})"); }
                 catch (Exception e) { Console.WriteLine($"  !! {d.Target}: {e.Message}"); }

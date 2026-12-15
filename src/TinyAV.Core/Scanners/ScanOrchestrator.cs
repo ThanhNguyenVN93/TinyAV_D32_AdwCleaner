@@ -16,9 +16,10 @@ public sealed class ScanOrchestrator
     private readonly AmsiScanner? _amsi;
     private readonly Network.NetworkGuard? _net;
     private readonly ArchiveScanner _archive;
+    private readonly OfficeMacroScanner _office;
 
     public ScanOrchestrator(HashScanner hash, HeuristicScanner heur, PersistenceScanner pers, BrowserScanner browser, WhitelistManager wl, YaraScanner? yara = null, AmsiScanner? amsi = null, Network.NetworkGuard? net = null)
-    { _hash = hash; _heur = heur; _pers = pers; _browser = browser; _wl = wl; _yara = yara; _amsi = amsi; _net = net; _archive = new ArchiveScanner(hash, wl, yara, amsi); }
+    { _hash = hash; _heur = heur; _pers = pers; _browser = browser; _wl = wl; _yara = yara; _amsi = amsi; _net = net; _archive = new ArchiveScanner(hash, wl, yara, amsi); _office = new OfficeMacroScanner(wl, yara, amsi); }
 
     private readonly ConcurrentDictionary<string, byte> _seenMap = new(StringComparer.OrdinalIgnoreCase);
     public long FilesChecked;
@@ -35,6 +36,7 @@ public sealed class ScanOrchestrator
             new(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), 3),
             new(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), 3), new(@"C:\Users\Public", 4)
         };
+        foreach (var od in OfficeMacroScanner.OfficeStartupDirs()) list.Add(new ScanTarget(od, 2));
         foreach (var d in RemovableDrives()) list.Add(new ScanTarget(d, -1));
         return list.Where(t => Directory.Exists(t.Path)).GroupBy(t => t.Path, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
     }
@@ -133,7 +135,8 @@ public sealed class ScanOrchestrator
         Interlocked.Increment(ref FilesChecked);
         var name = Path.GetFileName(f);
         bool isZip = ArchiveScanner.IsArchive(f);
-        bool relevant = isZip || HashScanner.ShouldScan(f) || HeuristicScanner.HasRlo(name) || name.Equals("autorun.inf", StringComparison.OrdinalIgnoreCase);
+        bool isOffice = OfficeMacroScanner.IsOfficeFile(f);
+        bool relevant = isZip || isOffice || HashScanner.ShouldScan(f) || HeuristicScanner.HasRlo(name) || name.Equals("autorun.inf", StringComparison.OrdinalIgnoreCase);
         if (!relevant) return;
         string? sig = null;
         try { sig = Sig(f); if (_cachePath != null && _cache.TryGetValue(f, out var c) && c == sig) return; } catch { return; }
@@ -146,6 +149,13 @@ public sealed class ScanOrchestrator
         }
         var h = _hash.ScanFile(f);
         if (h != null) { results.Add(h); return; }
+        if (isOffice)
+        {
+            bool oany = false;
+            foreach (var d in _office.ScanFile(f)) { results.Add(d); oany = true; }
+            if (!oany && sig != null) _cache[f] = sig;
+            return;
+        }
         // Chế độ nhanh: DLL/SYS chỉ kiểm tra hash (chữ ký + YARA từng DLL quá tốn thời gian)
         var ext = Path.GetExtension(f).ToLowerInvariant();
         bool deep = !(_lite && (ext == ".dll" || ext == ".sys")) || force;

@@ -6,7 +6,7 @@ namespace TinyAV.UI;
 /// <summary>User-mode Watcher: FileSystemWatcher trên thư mục nóng (Created/Renamed) → quét file mới.</summary>
 public sealed class Watcher : IDisposable
 {
-    private static readonly HashSet<string> Ext = new(StringComparer.OrdinalIgnoreCase) { ".exe", ".msi", ".ps1", ".vbs", ".bat", ".lnk", ".scr", ".com", ".cmd", ".js", ".zip" };
+    private static readonly HashSet<string> Ext = new(StringComparer.OrdinalIgnoreCase) { ".exe", ".msi", ".ps1", ".vbs", ".bat", ".lnk", ".scr", ".com", ".cmd", ".js", ".zip", ".docm", ".xlsm", ".pptm", ".dotm", ".xltm" };
     private readonly AppServices _app;
     private readonly List<FileSystemWatcher> _w = new();
     public event Action<Detection>? Detected;
