@@ -711,6 +711,11 @@ public class FallbackAndRemediationTests
 
             // Đảm bảo ProcessContainment không đụng tới chính process test hoặc System
             Assert.Empty(TinyAV.Core.Behavior.ProcessContainment.TrySuspendSuspicious(new WhitelistManager(), TimeSpan.FromMilliseconds(1)));
+
+            // BrowserScanner nối NetworkGuard c2_domains.txt
+            File.WriteAllLines(Path.Combine(root, "c2_domains.txt"), new[] { "badc2.example" });
+            var bsWithNet = new BrowserScanner(AdwIndicators.Load(null), new TinyAV.Core.Network.NetworkGuard(root));
+            Assert.Equal("sub.badc2.example", bsWithNet.MatchHijacker("https://sub.badc2.example/search"));
         }
         finally { try { Directory.Delete(root, true); } catch { } }
     }

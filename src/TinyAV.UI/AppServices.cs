@@ -48,8 +48,9 @@ public sealed class AppServices
     {
         var db = new ThreatDb(Path.Combine(DbDir, "threat_hashes.sqlite"), Path.Combine(DbDir, "bloom.bin"));
         var ind = Indicators;
+        var net = new TinyAV.Core.Network.NetworkGuard(DbDir);
         var orch = new ScanOrchestrator(new HashScanner(db, Whitelist), new HeuristicScanner(Whitelist),
-            new PersistenceScanner(ind, Whitelist), new BrowserScanner(ind), Whitelist, LoadYara(), GetAmsi(), new TinyAV.Core.Network.NetworkGuard(DbDir));
+            new PersistenceScanner(ind, Whitelist), new BrowserScanner(ind, net), Whitelist, LoadYara(), GetAmsi(), net);
         string T(string f) { var p = Path.Combine(DbDir, f); return File.Exists(p) ? File.GetLastWriteTimeUtc(p).Ticks.ToString() : "0"; }
         orch.UseCache(Path.Combine(BaseDir, "scancache.txt"), "v1|" + T("threat_hashes.sqlite") + "|" + T("rules.yar") + "|" + T("adw_indicators.json"));
         return (orch, db);

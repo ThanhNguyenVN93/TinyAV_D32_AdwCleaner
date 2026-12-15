@@ -9,10 +9,12 @@ namespace TinyAV.Core.Scanners;
 public sealed class BrowserScanner
 {
     private readonly AdwIndicators _ind;
+    private readonly Network.NetworkGuard? _net;
     private readonly HashSet<string> _extSet;
-    public BrowserScanner(AdwIndicators ind)
+    public BrowserScanner(AdwIndicators ind, Network.NetworkGuard? net = null)
     {
         _ind = ind;
+        _net = net;
         _extSet = new HashSet<string>(ind.BrowserExtensions, StringComparer.OrdinalIgnoreCase);
     }
 
@@ -316,6 +318,7 @@ public sealed class BrowserScanner
         foreach (var dom in _ind.HijackerDomains)
             if (host.Equals(dom, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + dom, StringComparison.OrdinalIgnoreCase))
                 return dom;
+        if (_net != null && _net.IsBlockedDomain(host)) return host;
         return null;
     }
 }

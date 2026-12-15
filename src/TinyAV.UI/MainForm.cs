@@ -13,8 +13,9 @@ public sealed class MainForm : Form
     private readonly Watcher _watcher;
     private readonly TinyAV.Core.Behavior.EtwBehaviorMonitor _behavior;
     private readonly TinyAV.Core.Behavior.CanaryGuard _canary;
-    private readonly NotifyIcon _tray = new() { Icon = SystemIcons.Shield, Text = "TinyAV" };
+    private readonly NotifyIcon _tray = new() { Text = "TinyAV" };
     private readonly List<Detection> _pending = new();
+    private Label _guardBadge = null!;
 
     // Scan page
     private ListView _results = null!;
@@ -47,11 +48,17 @@ public sealed class MainForm : Form
     {
         _app = app;
         Text = "TinyAV — D32 + AdwCleaner";
-        Size = new Size(1020, 640); MinimumSize = new Size(860, 520);
+        Size = new Size(1060, 680); MinimumSize = new Size(900, 560);
         StartPosition = FormStartPosition.CenterScreen; Font = new Font("Segoe UI", 9.5f); BackColor = UiKit.Bg;
+        var appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Shield;
+        Icon = appIcon; _tray.Icon = appIcon;
 
-        var side = new Panel { Dock = DockStyle.Left, Width = 190, BackColor = UiKit.Side };
-        var brand = new Label { Text = "TinyAV", ForeColor = Color.White, Font = new Font("Segoe UI", 18f, FontStyle.Bold), Dock = DockStyle.Top, Height = 64, TextAlign = ContentAlignment.MiddleCenter };
+        var side = new Panel { Dock = DockStyle.Left, Width = 205, BackColor = UiKit.Side };
+        var brandHost = new Panel { Dock = DockStyle.Top, Height = 78, Padding = new Padding(0, 10, 0, 6) };
+        var brand = new Label { Text = "TinyAV", ForeColor = Color.White, Font = new Font("Segoe UI", 18f, FontStyle.Bold), Dock = DockStyle.Top, Height = 36, TextAlign = ContentAlignment.MiddleCenter };
+        var subBrand = new Label { Text = "D32 • AdwCleaner", ForeColor = Color.FromArgb(148, 163, 184), Font = new Font("Segoe UI", 8.5f), Dock = DockStyle.Top, Height = 20, TextAlign = ContentAlignment.MiddleCenter };
+        brandHost.Controls.Add(subBrand); brandHost.Controls.Add(brand);
+        _guardBadge = new Label { Dock = DockStyle.Bottom, Height = 46, ForeColor = Color.FromArgb(148, 163, 184), Font = new Font("Segoe UI", 8f), Padding = new Padding(14, 4, 8, 8), TextAlign = ContentAlignment.BottomLeft };
         var names = new[] { "🛡  Quét", "📦  Cách ly && Loại trừ", "🔧  Cứu hộ hệ thống", "⚙  Cài đặt && DB" };
         var navPanel = new Panel { Dock = DockStyle.Fill };
         for (int i = names.Length - 1; i >= 0; i--)
@@ -62,7 +69,7 @@ public sealed class MainForm : Form
             b.Click += (_, _) => ShowPage(idx);
             _nav[i] = b; navPanel.Controls.Add(b);
         }
-        side.Controls.Add(navPanel); side.Controls.Add(brand);
+        side.Controls.Add(navPanel); side.Controls.Add(_guardBadge); side.Controls.Add(brandHost);
 
         var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20) };
         _pages[0] = BuildScanPage(); _pages[1] = BuildQuarantinePage(); _pages[2] = BuildRepairPage(); _pages[3] = BuildSettingsPage();
@@ -86,6 +93,7 @@ public sealed class MainForm : Form
             if (_app.Settings.WatcherEnabled) _watchChk.Checked = true;
             if (_app.Settings.BehaviorMonitor) _behavior.Start();
             if (_app.Settings.CanaryGuard) _canary.Start();
+            UpdateGuardBadge();
         };
     }
 
@@ -115,11 +123,17 @@ public sealed class MainForm : Form
         _bar = new ProgressBar { Dock = DockStyle.Top, Height = 10, Style = ProgressBarStyle.Continuous };
         _results = UiKit.List(("Mức độ", 90), ("Phát hiện", 220), ("Đối tượng", 380), ("Chi tiết", 260));
         _results.CheckBoxes = true;
-        _btnClean = UiKit.Btn("Cách ly mục đã chọn", (_, _) => CleanSelected(), true, 190);
-        _btnIgnore = UiKit.Btn("Bỏ qua (Whitelist)", (_, _) => IgnoreSelected(), false, 170);
+        _results.DoubleClick += (_, _) =>
+        {
+            if (_results.SelectedItems.Count == 0 || _results.SelectedItems[0].Tag is not Detection d) return;
+            MessageBox.Show(this, $"Mức độ: {d.Severity}\nLoại: {d.Kind}\nTên: {d.Name}\nĐối tượng: {d.Target}\nChi tiết: {d.Detail ?? "(không)"}\nSHA-256: {d.Sha256 ?? "(không)"}", "Chi tiết phát hiện", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
+        _btnClean = UiKit.Btn("Cách ly mục đã chọn", (_, _) => CleanSelected(), true, 185);
+        _btnIgnore = UiKit.Btn("Bỏ qua (Whitelist)", (_, _) => IgnoreSelected(), false, 165);
+        var btnAll = UiKit.Btn("Chọn / Bỏ hết", (_, _) => { bool chk = _results.CheckedItems.Count < _results.Items.Count; foreach (ListViewItem it in _results.Items) it.Checked = chk; }, false, 130);
         _btnReport = UiKit.Btn("Xuất báo cáo HTML", (_, _) => ExportReport(), false, 165);
         _btnClean.Enabled = _btnIgnore.Enabled = _btnReport.Enabled = false;
-        var bottom = UiKit.Row(_btnClean, _btnIgnore, _btnReport); bottom.Dock = DockStyle.Bottom;
+        var bottom = UiKit.Row(_btnClean, _btnIgnore, btnAll, _btnReport); bottom.Dock = DockStyle.Bottom;
         var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 0, 0, 6) };
         top.Controls.AddRange(new Control[] { UiKit.Title("Quét hệ thống") });
         var btns = UiKit.Row(_btnQuick, _btnCustom, _btnUsb, _btnCancel, btnLog);
@@ -432,13 +446,13 @@ public sealed class MainForm : Form
         provBox.Items.AddRange(new object[] { "VirusTotal", "MetaDefender", "OpenTIP" }); provBox.SelectedItem = keys.Provider; if (provBox.SelectedIndex < 0) provBox.SelectedIndex = 0;
         var keyBox = new TextBox { Width = 360, UseSystemPasswordChar = true, Text = keys.KeyFor((string)provBox.SelectedItem!) };
         provBox.SelectedIndexChanged += (_, _) => keyBox.Text = keys.KeyFor((string)provBox.SelectedItem!);
-        var cloudChk = new CheckBox { Text = "Xác minh phát hiện mơ hồ bằng cloud sau khi quét (chỉ gửi SHA-256, không upload file)", AutoSize = true, Checked = _app.Settings.CloudVerify, Margin = new Padding(0, 14, 0, 0) };
+        var cloudChk = new CheckBox { Text = "Xác minh phát hiện mơ hồ bằng cloud sau khi quét (chỉ gửi SHA-256, không upload file)", AutoSize = true, Checked = _app.Settings.CloudVerify, Margin = new Padding(0, 10, 0, 0) };
         var amsiChk = new CheckBox { Text = "Bật AMSI Fallback (tận dụng Windows Defender / AV hệ thống khi Hash && YARA bỏ sót)", AutoSize = true, Checked = _app.Settings.AmsiFallback, Margin = new Padding(0, 6, 0, 0) };
-        amsiChk.CheckedChanged += (_, _) => { _app.Settings.AmsiFallback = amsiChk.Checked; _app.SaveSettings(); };
+        amsiChk.CheckedChanged += (_, _) => { _app.Settings.AmsiFallback = amsiChk.Checked; _app.SaveSettings(); UpdateGuardBadge(); };
         var behChk = new CheckBox { Text = "Bật ETW Behavior Monitor (giám sát tiến trình LOLBin / AppData khởi chạy)", AutoSize = true, Checked = _app.Settings.BehaviorMonitor, Margin = new Padding(0, 6, 0, 0) };
-        behChk.CheckedChanged += (_, _) => { _app.Settings.BehaviorMonitor = behChk.Checked; _app.SaveSettings(); if (behChk.Checked) _behavior.Start(); else _behavior.Stop(); };
+        behChk.CheckedChanged += (_, _) => { _app.Settings.BehaviorMonitor = behChk.Checked; _app.SaveSettings(); if (behChk.Checked) _behavior.Start(); else _behavior.Stop(); UpdateGuardBadge(); };
         var canChk = new CheckBox { Text = "Bật Anti-Ransomware Canary (file mồi bảo vệ Desktop / Documents / Pictures)", AutoSize = true, Checked = _app.Settings.CanaryGuard, Margin = new Padding(0, 6, 0, 0) };
-        canChk.CheckedChanged += (_, _) => { _app.Settings.CanaryGuard = canChk.Checked; _app.SaveSettings(); if (canChk.Checked) _canary.Start(); else _canary.Stop(); };
+        canChk.CheckedChanged += (_, _) => { _app.Settings.CanaryGuard = canChk.Checked; _app.SaveSettings(); if (canChk.Checked) _canary.Start(); else _canary.Stop(); UpdateGuardBadge(); };
         var shellChk = new CheckBox { Text = "Thêm 'Quét bằng TinyAV' vào menu chuột phải Windows Explorer", AutoSize = true, Checked = ShellIntegration.IsInstalled(), Margin = new Padding(0, 6, 0, 0) };
         shellChk.CheckedChanged += (_, _) => { if (shellChk.Checked) ShellIntegration.Install(Application.ExecutablePath); else ShellIntegration.Uninstall(); };
         var netBtn = UiKit.Btn("Cập nhật & Chặn C2 Firewall", async (_, _) => await UpdateAndBlockC2(), false, 230);
@@ -453,14 +467,28 @@ public sealed class MainForm : Form
         }, false, 130);
         cloudChk.CheckedChanged += (_, _) => { _app.Settings.CloudVerify = cloudChk.Checked; _app.SaveSettings(); };
         var cloudRow = UiKit.Row(new Label { Text = "Dịch vụ:", AutoSize = true, Margin = new Padding(0, 6, 4, 0) }, provBox, new Label { Text = "API key:", AutoSize = true, Margin = new Padding(12, 6, 4, 0) }, keyBox, saveKey);
-        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        flow.Controls.AddRange(new Control[] { UiKit.Title("Cài đặt && Cơ sở dữ liệu"), _dbLabel,
-            new Label { Text = "URL gói DB (.zip):", AutoSize = true, Margin = new Padding(0, 12, 0, 2) }, _urlBox,
-            new Label { Text = "SHA-256 gói DB (tùy chọn, khuyến nghị):", AutoSize = true, Margin = new Padding(0, 8, 0, 2) }, _shaBox,
-            new Panel { Height = 8, Width = 10 }, upd, _watchChk, note,
-            new Label { Text = "Tra hash trên đám mây (VirusTotal / MetaDefender / Kaspersky OpenTIP — dùng key miễn phí của bạn):", AutoSize = true, Margin = new Padding(0, 18, 0, 4) }, cloudRow, cloudChk, amsiChk, behChk, canChk, shellChk, netRow });
+        static Label Sec(string t) => new() { Text = t, Font = new Font("Segoe UI", 10.5f, FontStyle.Bold), ForeColor = UiKit.Accent, AutoSize = true, Margin = new Padding(0, 14, 0, 4) };
+        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(0, 0, 12, 16) };
+        flow.Controls.AddRange(new Control[] { UiKit.Title("Cài đặt && Cơ sở dữ liệu"),
+            Sec("1. Cơ sở dữ liệu"), _dbLabel,
+            new Label { Text = "URL gói DB (.zip):", AutoSize = true, Margin = new Padding(0, 6, 0, 2) }, _urlBox,
+            new Label { Text = "SHA-256 gói DB (tùy chọn, khuyến nghị):", AutoSize = true, Margin = new Padding(0, 6, 0, 2) }, _shaBox,
+            new Panel { Height = 6, Width = 10 }, upd,
+            Sec("2. Bảo vệ thời gian thực & Hành vi"), _watchChk, note, amsiChk, behChk, canChk,
+            Sec("3. Mạng C2 & Tích hợp hệ thống"), netRow, shellChk,
+            Sec("4. Tra hash trên đám mây (chỉ gửi SHA-256)"), cloudRow, cloudChk });
         p.Controls.Add(flow);
         return p;
+    }
+
+    private void UpdateGuardBadge()
+    {
+        var on = new List<string>();
+        if (_app.Settings.AmsiFallback) on.Add("AMSI");
+        if (_app.Settings.WatcherEnabled) on.Add("Watcher");
+        if (_app.Settings.BehaviorMonitor) on.Add("ETW");
+        if (_app.Settings.CanaryGuard) on.Add("Canary");
+        _guardBadge.Text = on.Count > 0 ? "Đang bật:\n" + string.Join(" • ", on) : "Chế độ: Quét theo yêu cầu";
     }
 
     private async Task UpdateAndBlockC2()
@@ -492,6 +520,7 @@ public sealed class MainForm : Form
     {
         _app.Settings.WatcherEnabled = _watchChk.Checked; _app.SaveSettings();
         if (_watchChk.Checked) _watcher.Start(); else _watcher.Stop();
+        UpdateGuardBadge();
     }
 
     private void OnWatcherDetected(Detection d)

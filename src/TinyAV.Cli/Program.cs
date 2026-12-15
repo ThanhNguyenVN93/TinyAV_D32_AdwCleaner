@@ -56,7 +56,8 @@ switch (pos[0])
         using var db = OpenDb();
         using var amsi = args.Contains("--no-amsi") ? null : new AmsiScanner(wl);
         var ind = AdwIndicators.Load(Path.Combine(dbDir, "adw_indicators.json"));
-        var orch = new ScanOrchestrator(new HashScanner(db, wl), new HeuristicScanner(wl), new PersistenceScanner(ind, wl), new BrowserScanner(ind), wl, YaraScanner.TryLoad(Path.Combine(dbDir, "rules.yar"), wl), amsi);
+        var net = new TinyAV.Core.Network.NetworkGuard(dbDir);
+        var orch = new ScanOrchestrator(new HashScanner(db, wl), new HeuristicScanner(wl), new PersistenceScanner(ind, wl), new BrowserScanner(ind, net), wl, YaraScanner.TryLoad(Path.Combine(dbDir, "rules.yar"), wl), amsi, net);
         orch.Progress += s => Console.Error.WriteLine($"[*] {s}");
         if (!args.Contains("--no-cache")) orch.UseCache(Path.Combine(baseDir, "scancache.txt"), CacheStamp(dbDir));
         var sw = System.Diagnostics.Stopwatch.StartNew();
