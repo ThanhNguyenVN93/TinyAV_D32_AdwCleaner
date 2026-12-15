@@ -16,6 +16,7 @@ public sealed class MainForm : Form
     private readonly NotifyIcon _tray = new() { Text = "TinyAV" };
     private readonly List<Detection> _pending = new();
     private Label _guardBadge = null!;
+    private bool _allowExit;
 
     // Scan page
     private ListView _results = null!;
@@ -88,7 +89,7 @@ public sealed class MainForm : Form
         var trayMenu = new ContextMenuStrip();
         trayMenu.Items.Add("Mở TinyAV", null, (_, _) => { Show(); WindowState = FormWindowState.Normal; ShowInTaskbar = true; Activate(); });
         trayMenu.Items.Add("⚡ Quick Scan", null, (_, _) => { Show(); WindowState = FormWindowState.Normal; ShowInTaskbar = true; ShowPage(0); StartScan(null); });
-        trayMenu.Items.Add("Thoát", null, (_, _) => Close());
+        trayMenu.Items.Add("Thoát", null, (_, _) => { _allowExit = true; Close(); });
         _tray.ContextMenuStrip = trayMenu;
         _tray.BalloonTipClicked += (_, _) => { ShowPage(0); Show(); WindowState = FormWindowState.Normal; ShowInTaskbar = true; Activate(); };
         _tray.DoubleClick += (_, _) => { Show(); WindowState = FormWindowState.Normal; ShowInTaskbar = true; Activate(); };
@@ -112,6 +113,19 @@ public sealed class MainForm : Form
             ShowInTaskbar = false;
             Shown += (_, _) => Hide();
         }
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!_allowExit && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            ShowInTaskbar = false;
+            Hide();
+            _tray.ShowBalloonTip(2500, "TinyAV", "TinyAV vẫn đang chạy ngầm ở khay hệ thống (chuột phải icon → Thoát để đóng hẳn).", ToolTipIcon.Info);
+            return;
+        }
+        base.OnFormClosing(e);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e) { _watcher.Dispose(); _behavior.Dispose(); _canary.Dispose(); _tray.Visible = false; _tray.Dispose(); base.OnFormClosed(e); }
