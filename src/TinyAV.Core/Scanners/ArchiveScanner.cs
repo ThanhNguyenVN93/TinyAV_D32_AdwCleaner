@@ -46,7 +46,7 @@ public sealed class ArchiveScanner
             bool skipYara = WhitelistManager.IsKnownDevToolPath(archivePath);
             foreach (var entry in archive.Entries)
             {
-                if (entry.IsDirectory || string.IsNullOrEmpty(entry.Key)) continue;
+                if (entry.IsDirectory || entry.IsEncrypted || string.IsNullOrEmpty(entry.Key)) continue;
                 if (entry.Size <= 0 || entry.Size > MaxEntryBytes) continue;
 
                 var fullKey = entry.Key!;
@@ -89,7 +89,7 @@ public sealed class ArchiveScanner
                 }
             }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or SharpCompress.Common.ArchiveException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or SharpCompress.Common.ArchiveException or SharpCompress.Common.CryptographicException)
         {
             yield break;
         }
