@@ -10,7 +10,6 @@ _out_cli/
 # Portable runtime & generated artifacts
 /dist/
 /db/
-/build/
 /logs/
 /Quarantine/
 scancache.txt

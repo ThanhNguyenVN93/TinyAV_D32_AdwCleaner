@@ -1,0 +1,10 @@
+<Project>
+  <!-- Gộp tất cả DLL managed + e_sqlite3.dll (native x64) vào đúng 1 file .exe bằng Costura.Fody -->
+  <PropertyGroup>
+    <SqliteNative>$(NuGetPackageRoot)sqlitepclraw.lib.e_sqlite3\2.1.10\runtimes\win-x64\native\e_sqlite3.dll</SqliteNative>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Costura.Fody" Version="6.0.0" PrivateAssets="all" />
+    <EmbeddedResource Include="$(SqliteNative)" Link="costura-win-x64\e_sqlite3.dll" Condition="Exists('$(SqliteNative)')" Visible="false" />
+  </ItemGroup>
+</Project>
