@@ -95,4 +95,17 @@ public sealed class SystemRepair
             }
         _bk.Save("browser_policies");
     });
+
+    public RepairResult CreateRestorePoint(string description = "TinyAV System Repair") => Run("Tạo Restore Point", () =>
+    {
+        var scope = new System.Management.ManagementScope(@"\\.\root\default");
+        using var cls = new System.Management.ManagementClass(scope, new System.Management.ManagementPath("SystemRestore"), null);
+        using var inParams = cls.GetMethodParameters("CreateRestorePoint");
+        inParams["Description"] = description;
+        inParams["RestorePointType"] = 0; // APPLICATION_INSTALL
+        inParams["EventType"] = 100;      // BEGIN_SYSTEM_CHANGE
+        using var outParams = cls.InvokeMethod("CreateRestorePoint", inParams, null);
+        uint ret = Convert.ToUInt32(outParams["ReturnValue"]);
+        if (ret != 0) throw new InvalidOperationException($"CreateRestorePoint trả về mã lỗi {ret} (kiểm tra System Protection đang bật và chạy quyền Admin).");
+    });
 }

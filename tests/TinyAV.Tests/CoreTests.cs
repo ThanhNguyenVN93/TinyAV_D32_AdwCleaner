@@ -812,4 +812,11 @@ public class FallbackAndRemediationTests
         var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
         Assert.DoesNotContain(imgs, p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && p.StartsWith(winDir, StringComparison.OrdinalIgnoreCase));
     }
+
+    [Fact]
+    public void BootSectorScanner_HandlesNullAndInvalidDeviceSafely()
+    {
+        Assert.Null(BootSectorScanner.ReadSector(@"\\.\NonExistentDrive_999"));
+        Assert.Empty(BootSectorScanner.Scan(null));
+    }
 }

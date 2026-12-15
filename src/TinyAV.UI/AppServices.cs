@@ -21,15 +21,16 @@ public sealed class AppSettings
 /// <summary>Portable: mọi dữ liệu (db/, Quarantine/, whitelist.json, settings.json) nằm cạnh exe.</summary>
 public sealed class AppServices
 {
-    public string BaseDir { get; } = AppDomain.CurrentDomain.BaseDirectory;
+    public string BaseDir { get; }
     public string DbDir => Path.Combine(BaseDir, "db");
     public WhitelistManager Whitelist { get; }
     public QuarantineManager Quarantine { get; }
     public AppSettings Settings { get; private set; }
     private string SettingsFile => Path.Combine(BaseDir, "settings.json");
 
-    public AppServices()
+    public AppServices(string? baseDir = null)
     {
+        BaseDir = string.IsNullOrWhiteSpace(baseDir) ? AppDomain.CurrentDomain.BaseDirectory : Path.GetFullPath(baseDir);
         Directory.CreateDirectory(DbDir);
         Whitelist = new WhitelistManager(Path.Combine(BaseDir, "whitelist.json"));
         Quarantine = new QuarantineManager(Path.Combine(BaseDir, "Quarantine"), Whitelist);

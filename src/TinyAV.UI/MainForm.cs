@@ -348,6 +348,7 @@ public sealed class MainForm : Form
     // ===================== Page 3: System Repair =====================
     private static readonly (string Label, Func<SystemRepair, RepairResult> Run, bool Admin)[] Repairs =
     {
+        ("Tạo Windows Restore Point (điểm khôi phục hệ thống)", r => r.CreateRestorePoint(), true),
         ("Mở khóa Task Manager / Regedit / CMD", r => r.UnlockTools(), false),
         ("Khôi phục Folder Options & hiện đuôi file", r => r.RestoreFolderOptions(), false),
         ("Sửa Winlogon (Shell / Userinit)", r => r.FixWinlogon(), true),
@@ -365,11 +366,12 @@ public sealed class MainForm : Form
         var runBtn = UiKit.Btn("Chạy mục đã chọn", (_, _) => RunRepairs(), true, 170);
         var usbBtn = UiKit.Btn("Hiện file ẩn USB", (_, _) => RunUsb(), false, 160);
         var rollbackBtn = UiKit.Btn("Rollback Registry…", (_, _) => RollbackRegistry(), false, 165);
+        var randBtn = UiKit.Btn("Chạy tên ngẫu nhiên", (_, _) => LaunchRandomName(), false, 165);
         var adminBtn = UiKit.Btn("Chạy lại với quyền Admin", (_, _) => Elevate(), false, 210);
         adminBtn.Visible = !Program.IsAdmin();
         _log = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle };
         var usbRow = UiKit.Row(new Label { Text = "Ổ đĩa:", AutoSize = true, Margin = new Padding(0, 8, 6, 0) }, _drives, usbBtn);
-        p.Controls.Add(_log); p.Controls.Add(UiKit.Row(runBtn, rollbackBtn, adminBtn)); p.Controls.Add(usbRow); p.Controls.Add(_repairChecks);
+        p.Controls.Add(_log); p.Controls.Add(UiKit.Row(runBtn, rollbackBtn, randBtn, adminBtn)); p.Controls.Add(usbRow); p.Controls.Add(_repairChecks);
         p.Controls.Add(UiKit.Title("Cứu hộ hệ thống"));
         _log.BringToFront();
         return p;
@@ -429,6 +431,22 @@ public sealed class MainForm : Form
             Log($"✘ Rollback thất bại: {ex.Message}");
             MessageBox.Show(this, ex.Message, "Rollback thất bại", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    private void LaunchRandomName()
+    {
+        try
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "tav_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(dir);
+            var rndExe = Path.Combine(dir, Guid.NewGuid().ToString("N").Substring(0, 10) + ".exe");
+            File.Copy(Application.ExecutablePath, rndExe, true);
+            var sq = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath)!, "e_sqlite3.dll");
+            if (File.Exists(sq)) File.Copy(sq, Path.Combine(dir, "e_sqlite3.dll"), true);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(rndExe, $"--basedir \"{_app.BaseDir}\"") { UseShellExecute = true });
+            Close();
+        }
+        catch (Exception ex) { Log($"✘ Không thể chạy tên ngẫu nhiên: {ex.Message}"); }
     }
 
     private void Elevate()

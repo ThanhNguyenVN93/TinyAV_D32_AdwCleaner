@@ -24,7 +24,7 @@ TinyAV CLI (tinyav-cli.exe)
   tinyav-cli quarantine list|restore <id>|delete <id>
   tinyav-cli exclude <pattern>          Thêm path exclusion (vd: D:\code\**)
   tinyav-cli repair usb <drive>         Hiện file ẩn, cách ly autorun.inf
-  tinyav-cli repair unlock|folder|winlogon|hosts|proxy|policies
+  tinyav-cli repair unlock|folder|winlogon|hosts|proxy|policies|restorepoint
   tinyav-cli db-build [--out db] [--yara] [--yara-forge] [--yara-extra] [--yara-url zip]... [--yara-dir D] [--validate-dir D] [--zip] [--input hashes.txt] [--no-bazaar]
                       [--limit N] [--auth-key K] [--url txt] [--indicators file|url] [--ext-chrome-mal-ids] [--ext-url txt] [--selector time|100] [--clam] [--clam-hsb F] [--clam-cvd a.cvd,b.cvd]   Tạo DB (thay db_builder.py)
   tinyav-cli cloud key <vt|md|otip> <API key> | provider <vt|md|otip> | lookup <sha256|file> | status
@@ -192,6 +192,7 @@ switch (pos[0])
         {
             "unlock" => rep.UnlockTools(), "folder" => rep.RestoreFolderOptions(), "winlogon" => rep.FixWinlogon(),
             "hosts" => rep.ResetHosts(), "proxy" => rep.ResetProxy(), "policies" => rep.RemoveBrowserPolicies(),
+            "restorepoint" => rep.CreateRestorePoint(),
             _ => null
         };
         if (res == null) { Usage(); return 1; }

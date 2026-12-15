@@ -87,6 +87,8 @@ public sealed class ScanOrchestrator
             foreach (var d in _pers.Scan()) results.Add(d);
             Progress?.Invoke("WMI");
             foreach (var d in WmiScanner.Scan()) results.Add(d);
+            Progress?.Invoke("Boot Sectors");
+            foreach (var d in BootSectorScanner.Scan(_yara)) results.Add(d);
             Progress?.Invoke("Browsers");
             foreach (var d in _browser.Scan()) results.Add(d);
             if (_net != null) { Progress?.Invoke("Network C2"); foreach (var d in _net.ScanActiveConnections()) results.Add(d); }
