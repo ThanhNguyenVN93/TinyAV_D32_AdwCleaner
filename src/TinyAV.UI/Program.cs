@@ -1,5 +1,7 @@
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.ServiceProcess;
 
 namespace TinyAV.UI;
 
@@ -7,10 +9,46 @@ static class Program
 {
     private const string MutexName = @"Local\TinyAV_UI_SingleInstance";
     private const string PipeName = "TinyAV_UI_IPC";
+    private static readonly HashSet<string> CliVerbs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "scan", "quarantine", "exclude", "repair", "db-build", "cloud", "net",
+        "service", "yara-check", "yara-validate", "test-eicar", "--help", "-h", "help"
+    };
+
+    [DllImport("kernel32.dll")]
+    private static extern bool AttachConsole(int dwProcessId);
+    [DllImport("kernel32.dll")]
+    private static extern bool AllocConsole();
 
     [STAThread]
     static void Main(string[] args)
     {
+        if (args.Contains("--service"))
+        {
+            using var svc = new TinyAV.Service.TinyAvBackgroundService();
+            if (args.Contains("--console"))
+            {
+                if (!AttachConsole(-1)) AllocConsole();
+                svc.StartInteractive();
+                Console.WriteLine("TinyAV Service đang chạy (chế độ console). Nhấn Enter để dừng...");
+                Console.ReadLine();
+                svc.StopInteractive();
+            }
+            else
+            {
+                ServiceBase.Run(svc);
+            }
+            return;
+        }
+
+        if (args.Length > 0 && (args[0] == "--cli" || CliVerbs.Contains(args[0])))
+        {
+            if (!AttachConsole(-1)) AllocConsole();
+            var cliArgs = args[0] == "--cli" ? args.Skip(1).ToArray() : args;
+            Environment.ExitCode = TinyAV.Cli.CliApp.Run(cliArgs);
+            return;
+        }
+
         int bi = Array.IndexOf(args, "--basedir");
         string? baseDir = (bi >= 0 && bi + 1 < args.Length) ? args[bi + 1] : null;
         var resolvedDir = TinyAV.Core.AppPaths.ResolveDataDir(baseDir);

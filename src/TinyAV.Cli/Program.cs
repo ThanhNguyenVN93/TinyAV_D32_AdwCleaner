@@ -4,14 +4,22 @@ using TinyAV.Core.Quarantine;
 using TinyAV.Core.Repair;
 using TinyAV.Core.Scanners;
 
-// Portable: mọi dữ liệu nằm cạnh exe (db/, Quarantine/, whitelist.json)
-Console.OutputEncoding = System.Text.Encoding.UTF8;
-var exeDir = AppContext.BaseDirectory;
-var baseDir = TinyAV.Core.AppPaths.ResolveDataDir(null, exeDir);
-TinyAV.Core.AppLog.Configure("cli", baseDir);
-var dbDir = Path.Combine(baseDir, "db");
-var wl = new WhitelistManager(Path.Combine(baseDir, "whitelist.json"));
-var qm = new QuarantineManager(Path.Combine(baseDir, "Quarantine"), wl);
+namespace TinyAV.Cli;
+
+public static class CliApp
+{
+    public static int Main(string[] args) => Run(args);
+
+    public static int Run(string[] args)
+    {
+        // Portable: mọi dữ liệu nằm cạnh exe (db/, Quarantine/, whitelist.json)
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        var exeDir = AppContext.BaseDirectory;
+        var baseDir = TinyAV.Core.AppPaths.ResolveDataDir(null, exeDir);
+        TinyAV.Core.AppLog.Configure("cli", baseDir);
+        var dbDir = Path.Combine(baseDir, "db");
+        var wl = new WhitelistManager(Path.Combine(baseDir, "whitelist.json"));
+        var qm = new QuarantineManager(Path.Combine(baseDir, "Quarantine"), wl);
 
 static string CacheStamp(string dir)
 {
@@ -220,10 +228,13 @@ switch (pos[0])
     }
     case "service" when pos.Length >= 2:
     {
-        var svcExe = Path.Combine(exeDir, "tinyav-svc.exe");
+        var selfExe = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName ?? Path.Combine(exeDir, "TinyAV.exe");
+        var svcBin = File.Exists(Path.Combine(exeDir, "tinyav-svc.exe"))
+            ? $"\\\"{Path.Combine(exeDir, "tinyav-svc.exe")}\\\""
+            : $"\\\"{selfExe}\\\" --service";
         string scArgs = pos[1] switch
         {
-            "install" => $"create TinyAVService binPath= \"{svcExe}\" start= auto DisplayName= \"TinyAV Protection Service\"",
+            "install" => $"create TinyAVService binPath= \"{svcBin}\" start= auto DisplayName= \"TinyAV Protection Service\"",
             "uninstall" => "delete TinyAVService",
             "start" => "start TinyAVService",
             "stop" => "stop TinyAVService",
@@ -246,4 +257,6 @@ switch (pos[0])
         return 0;
     }
     default: Usage(); return 1;
+}
+    }
 }

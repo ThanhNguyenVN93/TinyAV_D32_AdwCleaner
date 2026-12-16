@@ -614,9 +614,8 @@ public sealed class MainForm : Form
 
     private void ManageService(string action)
     {
-        var svcExe = Path.Combine(_app.BaseDir, "tinyav-svc.exe");
-        if (action == "install-start" && !File.Exists(svcExe))
-        { MessageBox.Show(this, $"Không thấy {svcExe}.", "TinyAV Service", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        var selfExe = Application.ExecutablePath;
+        var svcBin = $"\\\"{selfExe}\\\" --service";
         if (action != "status" && !Program.IsAdmin())
         { MessageBox.Show(this, "Cần chạy TinyAV với quyền Admin (tab Cứu hộ hệ thống → Chạy lại với quyền Admin).", "TinyAV Service", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
 
@@ -636,9 +635,10 @@ public sealed class MainForm : Form
         }
         if (action == "install-start")
         {
-            Sc($"create TinyAVService binPath= \"{svcExe}\" start= auto DisplayName= \"TinyAV Protection Service\"");
+            Sc($"create TinyAVService binPath= \"{svcBin}\" start= auto DisplayName= \"TinyAV Protection Service\"");
+            Sc($"config TinyAVService binPath= \"{svcBin}\" start= auto DisplayName= \"TinyAV Protection Service\"");
             var (c, o) = Sc("start TinyAVService");
-            MessageBox.Show(this, c == 0 ? "Đã cài & khởi động TinyAVService (chạy nền 24/7)." : o, "TinyAV Service");
+            MessageBox.Show(this, c == 0 ? "Đã cài & khởi động TinyAVService (chạy nền 24/7 từ TinyAV.exe --service)." : o, "TinyAV Service");
             return;
         }
         Sc("stop TinyAVService");

@@ -7,13 +7,17 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>TinyAV</AssemblyName>
+    <StartupObject>TinyAV.UI.Program</StartupObject>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.ServiceProcess" />
     <ProjectReference Include="..\TinyAV.Core\TinyAV.Core.csproj" />
+    <ProjectReference Include="..\TinyAV.Service\TinyAV.Service.csproj" />
+    <ProjectReference Include="..\TinyAV.Cli\TinyAV.Cli.csproj" />
   </ItemGroup>
   <Import Project="..\..\build\SingleFile.props" />
 </Project>
