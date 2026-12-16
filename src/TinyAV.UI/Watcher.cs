@@ -1,55 +1,27 @@
+using TinyAV.Core.Behavior;
 using TinyAV.Core.Models;
-using TinyAV.Core.Scanners;
 
 namespace TinyAV.UI;
 
-/// <summary>User-mode Watcher: FileSystemWatcher trên thư mục nóng (Created/Renamed) → quét file mới.</summary>
+/// <summary>User-mode Watcher: bọc RealtimeFileWatcher để giám sát thư mục nóng (kể cả thư mục con).</summary>
 public sealed class Watcher : IDisposable
 {
-    private static readonly HashSet<string> Ext = new(StringComparer.OrdinalIgnoreCase) { ".exe", ".msi", ".ps1", ".vbs", ".bat", ".lnk", ".scr", ".com", ".cmd", ".js", ".zip", ".docm", ".xlsm", ".pptm", ".dotm", ".xltm", ".pdf" };
-    private readonly AppServices _app;
-    private readonly List<FileSystemWatcher> _w = new();
+    private readonly RealtimeFileWatcher _inner;
     public event Action<Detection>? Detected;
 
-    public Watcher(AppServices app) => _app = app;
-
-    public void Start()
+    public Watcher(AppServices app)
     {
-        if (_w.Count > 0) return;
-        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        foreach (var dir in new[] { Path.Combine(profile, "Downloads"), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Path.GetTempPath(), Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) }.Distinct())
+        _inner = new RealtimeFileWatcher(path =>
         {
-            if (!Directory.Exists(dir)) continue;
-            var fw = new FileSystemWatcher(dir) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite, EnableRaisingEvents = true };
-            fw.Created += (_, e) => OnFile(e.FullPath);
-            fw.Renamed += (_, e) => OnFile(e.FullPath);
-            _w.Add(fw);
-        }
-    }
-
-    public void Stop() { foreach (var w in _w) w.Dispose(); _w.Clear(); }
-    public bool Running => _w.Count > 0;
-
-    private async void OnFile(string path)
-    {
-        try
-        {
-            if (!Ext.Contains(Path.GetExtension(path)) && !ArchiveScanner.IsArchive(path)) return;
-            await Task.Delay(200); // chờ file ghi xong
-            for (int i = 0; i < 10 && IsLocked(path); i++) await Task.Delay(300);
-            var (orch, db) = _app.CreateOrchestrator();
-            try { foreach (var d in await Task.Run(() => orch.ScanPaths(new[] { path }, false))) Detected?.Invoke(d); }
+            var (orch, db) = app.CreateOrchestrator();
+            try { return orch.ScanPaths(new[] { path }, false).ToList(); }
             finally { db.Dispose(); }
-        }
-        catch { }
+        }, includeSubdirectories: true, allUserProfiles: false);
+        _inner.Detected += d => Detected?.Invoke(d);
     }
 
-    private static bool IsLocked(string p)
-    {
-        try { using var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.Read); return false; }
-        catch (FileNotFoundException) { return false; }
-        catch (IOException) { return true; }
-    }
-
-    public void Dispose() => Stop();
+    public void Start() => _inner.Start();
+    public void Stop() => _inner.Stop();
+    public bool Running => _inner.Running;
+    public void Dispose() => _inner.Dispose();
 }

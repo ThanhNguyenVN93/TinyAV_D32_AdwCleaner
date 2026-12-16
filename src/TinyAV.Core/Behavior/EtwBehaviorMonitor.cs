@@ -11,7 +11,7 @@ namespace TinyAV.Core.Behavior;
 /// </summary>
 public sealed class EtwBehaviorMonitor : IDisposable
 {
-    private static readonly string[] RiskyDirs = { @"\appdata\", @"\temp\", @"\users\public\", @"\programdata\" };
+    private static readonly string[] RiskyDirs = { @"\appdata\", @"\temp\", @"\users\public\", @"\programdata\", @"\downloads\" };
     private readonly WhitelistManager _wl;
     private ManagementEventWatcher? _wmiWatcher;
     private Timer? _pollTimer;
@@ -19,6 +19,8 @@ public sealed class EtwBehaviorMonitor : IDisposable
     private bool _running;
 
     public bool UsingKernelTrace { get; private set; }
+    public bool SuspendOnRiskyLaunch { get; set; }
+    public Func<string, bool>? VerifyExecutableIsMalicious { get; set; }
     public event Action<Detection>? Detected;
 
     public EtwBehaviorMonitor(WhitelistManager wl) => _wl = wl;
@@ -89,8 +91,40 @@ public sealed class EtwBehaviorMonitor : IDisposable
         try { exe = p.MainModule?.FileName; } catch { return; }
         if (string.IsNullOrEmpty(exe) || _wl.IsPathExcluded(exe!) || WhitelistManager.IsKnownDevToolPath(exe!)) return;
 
+        var exeLower = exe!.ToLowerInvariant();
+        if (exeLower.Contains("tinyav")) return;
+
         string cmd = GetCommandLine(p.Id) ?? "";
         var det = AnalyzeCommandLine(exe!, cmd, _wl);
+
+        bool shouldSuspendScan = SuspendOnRiskyLaunch && VerifyExecutableIsMalicious != null &&
+                                 p.Id > 4 && p.Id != Process.GetCurrentProcess().Id &&
+                                 (det != null || RiskyDirs.Any(exeLower.Contains)) &&
+                                 File.Exists(exe);
+        if (shouldSuspendScan)
+        {
+            bool suspended = ProcessContainment.Suspend(p.Id);
+            bool killed = false;
+            try
+            {
+                if (VerifyExecutableIsMalicious!(exe!))
+                {
+                    try { p.Kill(); killed = true; } catch { }
+                    AppLog.Warn($"[ETW BLOCK] Đóng băng & chặn tiến trình độc hại pid={p.Id}: {exe}");
+                    Detected?.Invoke(new Detection(DetectionKind.Process, Severity.Critical, "Behavior.BlockedMaliciousProcess", exe!, $"pid={p.Id} đã bị đóng băng và kết thúc trước khi chạy"));
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn($"ETW VerifyExecutable lỗi ({exe}): {ex.Message}");
+            }
+            finally
+            {
+                if (suspended && !killed) ProcessContainment.Resume(p.Id);
+            }
+        }
+
         if (det != null) Detected?.Invoke(det);
     }
 
