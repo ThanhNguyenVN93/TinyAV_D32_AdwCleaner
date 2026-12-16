@@ -82,60 +82,96 @@ public sealed class TinyAvBackgroundService : ServiceBase
         catch (Exception ex) { AppLog.Error("Service CheckNetwork", ex); }
     }
 
+    private List<string> GetDbUrls()
+    {
+        var list = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(string? u) { if (!string.IsNullOrWhiteSpace(u) && seen.Add(u!.Trim())) list.Add(u.Trim()); }
+        try
+        {
+            var settingsPath = Path.Combine(_baseDir, "settings.json");
+            if (File.Exists(settingsPath))
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(settingsPath));
+                if (doc.RootElement.TryGetProperty("UpdateUrl", out var uProp)) Add(uProp.GetString());
+                if (doc.RootElement.TryGetProperty("FallbackUpdateUrls", out var fbProp) && fbProp.ValueKind == System.Text.Json.JsonValueKind.Array)
+                    foreach (var item in fbProp.EnumerateArray()) Add(item.GetString());
+            }
+        }
+        catch (Exception ex) { AppLog.Warn("Service GetDbUrls: " + ex.Message); }
+        Add(DefaultDbUrl);
+        return list;
+    }
+
     private void AutoUpdateDb()
     {
         try
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             var dbDir = Path.Combine(_baseDir, "db");
-            var id = Guid.NewGuid().ToString("N");
-            var tmp = Path.Combine(Path.GetTempPath(), "tinyav_svc_db_" + id + ".zip");
-            var stage = Path.Combine(Path.GetTempPath(), "tinyav_svc_stage_" + id);
-            try
+            var urls = GetDbUrls();
+            Exception? lastEx = null;
+            for (int i = 0; i < urls.Count; i++)
             {
-                using (var wc = new WebClient())
+                var url = urls[i];
+                var id = Guid.NewGuid().ToString("N");
+                var tmp = Path.Combine(Path.GetTempPath(), "tinyav_svc_db_" + id + ".zip");
+                var stage = Path.Combine(Path.GetTempPath(), "tinyav_svc_stage_" + id);
+                try
                 {
-                    wc.Headers["User-Agent"] = "TinyAV-Service";
-                    wc.DownloadFile(DefaultDbUrl, tmp);
-                    string? expected = null;
-                    try
+                    using (var wc = new WebClient())
                     {
-                        var shaText = wc.DownloadString(DefaultDbUrl + ".sha256");
-                        var tok = shaText.Trim().Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
-                        if (tok is { Length: 64 }) expected = tok;
+                        wc.Headers["User-Agent"] = "TinyAV-Service";
+                        wc.DownloadFile(url, tmp);
+                        string? expected = null;
+                        try
+                        {
+                            var shaText = wc.DownloadString(url + ".sha256");
+                            var tok = shaText.Trim().Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+                            if (tok is { Length: 64 }) expected = tok;
+                        }
+                        catch { }
+                        if (expected != null)
+                        {
+                            using var fs = File.OpenRead(tmp);
+                            using var sha = SHA256.Create();
+                            var got = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "");
+                            if (!got.Equals(expected, StringComparison.OrdinalIgnoreCase))
+                                throw new InvalidDataException("SHA-256 DB không khớp.");
+                        }
                     }
-                    catch { }
-                    if (expected != null)
+                    Directory.CreateDirectory(stage);
+                    using (var z = ZipFile.OpenRead(tmp))
+                        foreach (var e in z.Entries)
+                            if (!string.IsNullOrEmpty(e.Name))
+                                e.ExtractToFile(Path.Combine(stage, Path.GetFileName(e.FullName)), true);
+                    Directory.CreateDirectory(dbDir);
+                    Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    foreach (var f in Directory.GetFiles(stage))
                     {
-                        using var fs = File.OpenRead(tmp);
-                        using var sha = SHA256.Create();
-                        var got = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "");
-                        if (!got.Equals(expected, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidDataException("SHA-256 DB không khớp.");
+                        var dest = Path.Combine(dbDir, Path.GetFileName(f));
+                        if (File.Exists(dest)) File.Delete(dest);
+                        File.Move(f, dest);
                     }
+                    AppLog.Info(i == 0
+                        ? "Service: tự động cập nhật DB thành công."
+                        : $"Service: tự động cập nhật DB thành công qua fallback [{i}] {url}.");
+                    return;
                 }
-                Directory.CreateDirectory(stage);
-                using (var z = ZipFile.OpenRead(tmp))
-                    foreach (var e in z.Entries)
-                        if (!string.IsNullOrEmpty(e.Name))
-                            e.ExtractToFile(Path.Combine(stage, Path.GetFileName(e.FullName)), true);
-                Directory.CreateDirectory(dbDir);
-                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-                foreach (var f in Directory.GetFiles(stage))
+                catch (Exception ex)
                 {
-                    var dest = Path.Combine(dbDir, Path.GetFileName(f));
-                    if (File.Exists(dest)) File.Delete(dest);
-                    File.Move(f, dest);
+                    lastEx = ex;
+                    AppLog.Warn($"Service AutoUpdateDb: {url} thất bại ({ex.Message})");
                 }
-                AppLog.Info("Service: tự động cập nhật DB thành công.");
+                finally
+                {
+                    try { File.Delete(tmp); } catch { }
+                    try { if (Directory.Exists(stage)) Directory.Delete(stage, true); } catch { }
+                }
             }
-            finally
-            {
-                try { File.Delete(tmp); } catch { }
-                try { if (Directory.Exists(stage)) Directory.Delete(stage, true); } catch { }
-            }
+            if (lastEx != null) AppLog.Error("Service AutoUpdateDb", lastEx);
         }
         catch (Exception ex) { AppLog.Error("Service AutoUpdateDb", ex); }
     }

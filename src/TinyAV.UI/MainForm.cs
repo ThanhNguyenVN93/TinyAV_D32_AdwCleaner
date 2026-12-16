@@ -580,7 +580,7 @@ public sealed class MainForm : Form
             _app.Settings.LowCpuMode = lowCpuChk.Checked;
             _app.Settings.StartWithWindows = startupChk.Checked;
             _app.Settings.CloudVerify = cloudChk.Checked;
-            _app.SaveSettings();
+            _app.SaveSettings("Lưu cài đặt");
             UpdateGuardBadge();
             MessageBox.Show(this, "Đã lưu toàn bộ cài đặt.", "TinyAV");
         }, true, 140);
@@ -666,7 +666,7 @@ public sealed class MainForm : Form
         if (wasWatching) _watcher.Stop();
         try
         {
-            await DbUpdater.UpdateAsync(_app.Settings.UpdateUrl, _app.Settings.UpdateSha256, _app.DbDir);
+            await DbUpdater.UpdateAsync(_app.Settings.UpdateUrl, _app.Settings.UpdateSha256, _app.DbDir, _app.Settings.FallbackUpdateUrls);
             TinyAV.Core.AppLog.Info("UI: tự động cập nhật DB thành công.");
             _dbLabel.Text = _app.DbVersionText();
         }
@@ -750,7 +750,7 @@ public sealed class MainForm : Form
             var gotSha = await AppUpdater.DownloadAndStageAsync(AppUpdater.DefaultAppZipUrl, remoteSha, stageDir);
 
             _app.Settings.LastAppUpdateSha256 = gotSha;
-            _app.SaveSettings();
+            _app.SaveSettings("Lưu cài đặt");
 
             AppUpdater.LaunchSelfReplaceScript(stageDir, appDir, System.Diagnostics.Process.GetCurrentProcess().Id);
             _allowExit = true;
@@ -780,7 +780,7 @@ public sealed class MainForm : Form
         _dbLabel.Text = "Đang tải DB…";
         bool wasWatching = _watcher.Running;
         if (wasWatching) _watcher.Stop();
-        try { await DbUpdater.UpdateAsync(_app.Settings.UpdateUrl, _app.Settings.UpdateSha256, _app.DbDir); MessageBox.Show(this, "Cập nhật DB thành công.", "Update DB"); }
+        try { await DbUpdater.UpdateAsync(_app.Settings.UpdateUrl, _app.Settings.UpdateSha256, _app.DbDir, _app.Settings.FallbackUpdateUrls); MessageBox.Show(this, "Cập nhật DB thành công.", "Update DB"); }
         catch (Exception ex) { TinyAV.Core.AppLog.Error("Update DB", ex); MessageBox.Show(this, ex.Message, "Update DB thất bại", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         finally { if (wasWatching && _watchChk.Checked) _watcher.Start(); }
         _dbLabel.Text = _app.DbVersionText();

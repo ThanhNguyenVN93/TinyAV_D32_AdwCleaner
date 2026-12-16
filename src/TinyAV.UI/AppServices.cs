@@ -12,6 +12,7 @@ public sealed class AppSettings
     public const string DefaultUpdateUrl = "https://github.com/ThanhNguyenVN93/TinyAV_D32_AdwCleaner/releases/download/db-latest/tinyav-db.zip";
     public bool WatcherEnabled { get; set; }
     public string UpdateUrl { get; set; } = DefaultUpdateUrl;
+    public List<string> FallbackUpdateUrls { get; set; } = new();
     public string UpdateSha256 { get; set; } = "";
     public bool CloudVerify { get; set; }
     public bool AmsiFallback { get; set; } = true;
@@ -42,11 +43,71 @@ public sealed class AppServices
         Directory.CreateDirectory(DbDir);
         Whitelist = new WhitelistManager(Path.Combine(BaseDir, "whitelist.json"));
         Quarantine = new QuarantineManager(Path.Combine(BaseDir, "Quarantine"), Whitelist);
-        Settings = File.Exists(SettingsFile) ? JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsFile)) ?? new() : new();
+        Settings = LoadSettings();
         if (string.IsNullOrWhiteSpace(Settings.UpdateUrl)) Settings.UpdateUrl = AppSettings.DefaultUpdateUrl;
+        Settings.FallbackUpdateUrls ??= new();
     }
 
-    public void SaveSettings() => File.WriteAllText(SettingsFile, JsonSerializer.Serialize(Settings, new JsonSerializerOptions { WriteIndented = true }));
+    private IEnumerable<string> GetSettingsCandidates()
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var candidates = new[]
+        {
+            SettingsFile,
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TinyAV", "settings.json"),
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.json")
+        };
+        foreach (var c in candidates)
+        {
+            var full = Path.GetFullPath(c);
+            if (seen.Add(full)) yield return full;
+        }
+    }
+
+    private AppSettings LoadSettings()
+    {
+        foreach (var path in GetSettingsCandidates())
+        {
+            try
+            {
+                if (File.Exists(path))
+                    return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path)) ?? new();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn($"Settings load fallback ({path}): {ex.Message}");
+            }
+        }
+        return new();
+    }
+
+    public void SaveSettings(string? reason = null)
+    {
+        var json = JsonSerializer.Serialize(Settings, new JsonSerializerOptions { WriteIndented = true });
+        Exception? lastEx = null;
+        int idx = 0;
+        foreach (var path in GetSettingsCandidates())
+        {
+            try
+            {
+                var dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir!);
+                File.WriteAllText(path, json);
+                var summary = $"Watcher={Settings.WatcherEnabled}, Behavior={Settings.BehaviorMonitor}, Canary={Settings.CanaryGuard}, Amsi={Settings.AmsiFallback}, Cloud={Settings.CloudVerify}, AutoQuar={Settings.AutoQuarantineCritical}, AutoUpd={Settings.AutoUpdateDb}, LowCpu={Settings.LowCpuMode}, Startup={Settings.StartWithWindows}, SchedScan={Settings.ScheduledScanDaily}";
+                if (idx == 0)
+                    AppLog.Info($"Settings saved ({reason ?? "auto"}): {summary}");
+                else
+                    AppLog.Warn($"Settings saved to fallback ({path}) [{reason ?? "auto"}]: {lastEx?.Message} | {summary}");
+                return;
+            }
+            catch (Exception ex)
+            {
+                lastEx = ex;
+            }
+            idx++;
+        }
+        AppLog.Error("SaveSettings failed on all paths", lastEx);
+    }
 
     public int ExportConfigZip(string zipPath)
     {

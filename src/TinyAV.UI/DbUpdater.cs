@@ -6,8 +6,51 @@ namespace TinyAV.UI;
 
 public static class DbUpdater
 {
-    /// <summary>Tải 1 gói zip DB, verify SHA-256 (tự thử tải .sha256 nếu trống), giải nén an toàn vào dbDir.</summary>
-    public static async Task UpdateAsync(string url, string? expectedSha256, string dbDir)
+    /// <summary>Tải 1 gói zip DB, verify SHA-256 (tự thử tải .sha256 nếu trống), giải nén an toàn vào dbDir. Hỗ trợ URL fallback khi URL chính lỗi.</summary>
+    public static async Task UpdateAsync(string url, string? expectedSha256, string dbDir, IEnumerable<string>? fallbackUrls = null)
+    {
+        var candidates = BuildCandidateUrls(url, fallbackUrls);
+        if (candidates.Count == 0)
+            throw new ArgumentException("Không có URL cập nhật DB hợp lệ.", nameof(url));
+
+        Exception? lastEx = null;
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            var candidate = candidates[i];
+            try
+            {
+                await DownloadAndExtractAsync(candidate, expectedSha256, dbDir);
+                if (i > 0)
+                    TinyAV.Core.AppLog.Info($"DB Update: tải thành công từ fallback [{i}] {candidate}");
+                return;
+            }
+            catch (Exception ex)
+            {
+                lastEx = ex;
+                TinyAV.Core.AppLog.Warn($"DB Update: {candidate} thất bại ({ex.Message})");
+            }
+        }
+        throw lastEx ?? new InvalidOperationException("Cập nhật DB thất bại trên tất cả URL.");
+    }
+
+    public static List<string> BuildCandidateUrls(string? primaryUrl, IEnumerable<string>? fallbackUrls = null)
+    {
+        var list = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void AddIfValid(string? u)
+        {
+            if (string.IsNullOrWhiteSpace(u)) return;
+            var trimmed = u!.Trim();
+            if (seen.Add(trimmed)) list.Add(trimmed);
+        }
+        AddIfValid(primaryUrl);
+        if (fallbackUrls != null)
+            foreach (var fb in fallbackUrls) AddIfValid(fb);
+        AddIfValid(AppSettings.DefaultUpdateUrl);
+        return list;
+    }
+
+    private static async Task DownloadAndExtractAsync(string url, string? expectedSha256, string dbDir)
     {
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
         var id = Guid.NewGuid().ToString("N");

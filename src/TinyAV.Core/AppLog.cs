@@ -47,28 +47,46 @@ public static class AppLog
             var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [pid:{pid}|tid:{tid}|{Channel}] {level} {m}{Environment.NewLine}";
             lock (L)
             {
-                AppendSafe(CurrentFile, line);
-                AppendSafe(CombinedFile, line);
+                AppendWithFallback(CurrentFile, Path.Combine(Channel, $"{DateTime.Now:yyyy-MM-dd}.log"), line);
+                AppendWithFallback(CombinedFile, Path.Combine("all", $"{DateTime.Now:yyyy-MM-dd}.log"), line);
             }
         }
         catch { }
     }
 
-    private static void AppendSafe(string file, string line)
+    private static void AppendWithFallback(string primaryFile, string relativePath, string line)
     {
-        var parent = Path.GetDirectoryName(file);
-        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent!);
         var bytes = Utf8NoBom.GetBytes(line);
-        for (int i = 0; i < 3; i++)
+        if (TryAppendSafe(primaryFile, bytes)) return;
+
+        var localLogs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TinyAV", "logs", relativePath);
+        if (!string.Equals(Path.GetFullPath(localLogs), Path.GetFullPath(primaryFile), StringComparison.OrdinalIgnoreCase) &&
+            TryAppendSafe(localLogs, bytes))
+            return;
+
+        var tempLogs = Path.Combine(Path.GetTempPath(), "TinyAV", "logs", relativePath);
+        TryAppendSafe(tempLogs, bytes);
+    }
+
+    private static bool TryAppendSafe(string file, byte[] bytes)
+    {
+        try
         {
-            try
+            var parent = Path.GetDirectoryName(file);
+            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent!);
+            for (int i = 0; i < 3; i++)
             {
-                using var fs = new FileStream(file, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
-                fs.Write(bytes, 0, bytes.Length);
-                return;
+                try
+                {
+                    using var fs = new FileStream(file, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+                    fs.Write(bytes, 0, bytes.Length);
+                    return true;
+                }
+                catch (IOException) { Thread.Sleep(15); }
             }
-            catch (IOException) { Thread.Sleep(15); }
         }
+        catch { }
+        return false;
     }
 
     private static string DetectChannel()
